@@ -49,20 +49,27 @@ export async function startCheckout(
     amountMinor: number;
     currency: Currency;
     returnPath?: string;
+    defer?: boolean;
   },
 ): Promise<PaymentRow> {
   const { merchant } = input;
   const gateway = providerFor(input.currency);
   const id = newId('pay');
-  const checkout = await gateway.createCheckout({
-    reference: id,
-    amountMinor: input.amountMinor,
-    currency: input.currency,
-    email: merchant.contact_email,
-    phone: merchant.contact_phone,
-    description: input.purpose === 'topup' ? 'Haulway wallet top-up' : 'Haulway delivery',
-    returnUrl: `${config.PUBLIC_WEB_URL}${input.returnPath ?? '/m/wallet'}?payment=${id}`,
-  });
+  let providerRef = id;
+  let checkoutUrl: string | null = null;
+  if (!input.defer) {
+    const checkout = await gateway.createCheckout({
+      reference: id,
+      amountMinor: input.amountMinor,
+      currency: input.currency,
+      email: merchant.contact_email,
+      phone: merchant.contact_phone,
+      description: input.purpose === 'topup' ? 'Haulway wallet top-up' : 'Haulway delivery',
+      returnUrl: `${config.PUBLIC_WEB_URL}${input.returnPath ?? '/m/wallet'}?payment=${id}`,
+    });
+    providerRef = checkout.providerRef;
+    checkoutUrl = checkout.checkoutUrl;
+  }
   const payment = await one<PaymentRow>(
     db,
     `INSERT INTO payments (id, merchant_id, purpose, order_id, provider, provider_ref, currency, amount_minor, checkout_url)
@@ -73,19 +80,21 @@ export async function startCheckout(
       input.purpose,
       input.orderId ?? null,
       gateway.name,
-      checkout.providerRef,
+      providerRef,
       input.currency,
       input.amountMinor,
-      checkout.checkoutUrl,
+      checkoutUrl,
     ],
   );
   // Webhooks get lost. Ask the provider ourselves if we have heard nothing.
-  await enqueue(
-    db,
-    'payment.poll',
-    { paymentId: id },
-    { dedupeKey: id, runAt: new Date(Date.now() + 5 * 60_000) },
-  );
+  if (!input.defer) {
+    await enqueue(
+      db,
+      'payment.poll',
+      { paymentId: id },
+      { dedupeKey: id, runAt: new Date(Date.now() + 5 * 60_000) },
+    );
+  }
   return payment!;
 }
 
