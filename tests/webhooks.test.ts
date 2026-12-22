@@ -129,7 +129,7 @@ describe('merchant webhooks', () => {
     });
     expect(response.status).toBe(200);
     const body = (response as any).body ?? (response as any).json;
-    if (body) expect(body).toMatchObject({ is_active: true, failure_count: 0 });
+    expect(body.data).toMatchObject({ is_active: true, failure_count: 0 });
     expect(await current()).toMatchObject({ is_active: true, failure_count: 0 });
   });
 });
