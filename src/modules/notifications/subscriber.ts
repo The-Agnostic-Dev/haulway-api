@@ -93,7 +93,7 @@ async function onOrderEvent(db: Db, event: DomainEvent) {
       recipient: order.recipient_phone,
       orderId: order.id,
       locale: merchant.locale,
-      dedupeKey: `${order.id}:${event.type}:recipient`,
+      dedupeKey: `${order.id}:${event.type}:${order.attempts}:recipient`,
       data: { ...common, delivery_code: order.delivery_code },
     });
   }

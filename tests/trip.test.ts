@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { pool, many, tx } from '../src/lib/db.js';
+import { newId } from '../src/lib/ids.js';
+import type { DomainEvent, EventType } from '../src/modules/events/bus.js';
+import { onEvent } from '../src/modules/notifications/subscriber.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { outstanding, remit } from '../src/modules/cod/service.js';
 import { tripPay } from '../src/modules/earnings/pay.js';
@@ -71,6 +74,54 @@ describe('a delivery', () => {
       [order.id],
     );
     expect(kinds.map((k) => k.kind)).toEqual(['attempt', 'return']);
+  });
+
+  it('texts the customer again on the second attempt', async () => {
+    const shop = await aShop();
+    await pool.query(
+      `UPDATE merchants SET settings = settings || '{"sms_recipient": true}'::jsonb WHERE id = $1`,
+      [shop.merchant.id],
+    );
+    const rider = await aRider();
+    const order = await anOrder(shop);
+    const event = (type: EventType, orderId: string): DomainEvent => ({
+      id: newId('evt'),
+      type,
+      occurredAt: new Date().toISOString(),
+      orderId,
+      data: {},
+    });
+    const texts = (orderId: string) =>
+      many<{ template: string }>(
+        pool,
+        `SELECT template FROM notifications WHERE order_id = $1 AND channel = 'sms'
+           AND template IN ('recipient_on_the_way', 'recipient_missed')`,
+        [orderId],
+      );
+
+    await bringTo(order, rider.id, 'arrived_dropoff');
+    await onEvent(event('order.in_transit', order.id));
+    await trip.failAttempt(order.id, rider.id, { reason: 'no_answer' });
+    await onEvent(event('order.failed_attempt', order.id));
+    await trip.retryDelivery(order.id, rider.id);
+    await trip.arriveAtDropoff(order.id, rider.id);
+    await onEvent(event('order.in_transit', order.id));
+    await trip.failAttempt(order.id, rider.id, { reason: 'no_answer' });
+    await onEvent(event('order.failed_attempt', order.id));
+
+    const rows = await texts(order.id);
+    expect(rows.filter((r) => r.template === 'recipient_on_the_way')).toHaveLength(2);
+    expect(rows.filter((r) => r.template === 'recipient_missed')).toHaveLength(2);
+
+    const otherRider = await aRider();
+    const single = await anOrder(shop);
+    await bringTo(single, otherRider.id, 'arrived_dropoff');
+    await onEvent(event('order.in_transit', single.id));
+    await trip.failAttempt(single.id, otherRider.id, { reason: 'no_answer' });
+    await onEvent(event('order.failed_attempt', single.id));
+    const singleRows = await texts(single.id);
+    expect(singleRows.filter((r) => r.template === 'recipient_on_the_way')).toHaveLength(1);
+    expect(singleRows.filter((r) => r.template === 'recipient_missed')).toHaveLength(1);
   });
 });
 
