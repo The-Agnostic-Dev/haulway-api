@@ -196,7 +196,7 @@ describe('refunds', () => {
     expect(refunds.reduce((sum, refund) => sum + refund.amount_minor, 0)).toBe(full);
     const jobs = await many<{ payload: { refundId: string } }>(
       pool,
-      `SELECT payload FROM jobs WHERE name = 'refund.send' AND payload->>'refundId' = ANY($1::text[])`,
+      `SELECT payload FROM jobs WHERE kind = 'refund.send' AND payload->>'refundId' = ANY($1::text[])`,
       [refunds.map((refund) => refund.id)],
     );
     expect(jobs.map((job) => job.payload.refundId)).toEqual([first.id]);
