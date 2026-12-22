@@ -81,16 +81,6 @@ async function settleCardCancellation(db: pg.PoolClient, order: OrderRow) {
     return;
   }
   await releaseHold(db, order.id);
-  await postJournal(db, {
-    kind: 'topup',
-    reference: `cancel:${order.id}`,
-    description: `Card payment back for ${order.code}`,
-    orderId: order.id,
-    movements: [
-      { wallet: merchantMain(order.merchant_id, order.currency), amountMinor: order.fee_minor },
-      { wallet: platform('provider', order.currency), amountMinor: -order.fee_minor },
-    ],
-  });
 }
 
 async function chargeCancellation(
