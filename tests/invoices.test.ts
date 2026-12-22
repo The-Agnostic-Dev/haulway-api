@@ -3,6 +3,7 @@ import { many, pool, tx } from '../src/lib/db.js';
 import { issueInvoice } from '../src/modules/invoices/service.js';
 import { postJournal } from '../src/modules/ledger/journal.js';
 import { merchantMain, platform } from '../src/modules/ledger/wallets.js';
+import { businessDate } from '../src/lib/time.js';
 import { aRider, aShop, anOrder, bringTo, placesIn } from './helpers/fixtures.js';
 
 it('corrects an issued invoice when the period is re-run after a refund', async () => {
@@ -17,7 +18,7 @@ it('corrects an issued invoice when the period is re-run after a refund', async 
   const order = await anOrder(shop);
   const delivered = await bringTo(order, rider.id, 'delivered');
 
-  const date = new Date().toISOString().slice(0, 10);
+  const date = businessDate(new Date(), shop.merchant.city);
   const issued = await issueInvoice(shop.merchant.id, { start: date, end: date });
   expect(issued).not.toBeNull();
 
