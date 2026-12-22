@@ -26,7 +26,7 @@ interface CreateBody {
   note?: string;
 }
 
-function amount(value: string | number | undefined, field: string): number {
+export function amount(value: string | number | undefined, field: string): number {
   if (value === undefined || value === '' || value === null) return 0;
   try {
     const minor = fromMajor(value);

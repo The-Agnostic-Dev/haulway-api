@@ -45,6 +45,42 @@ describe('the plugin', () => {
     expect(shown.body.data.id).toBe(body.data.id);
   });
 
+  it('adds the cash handling fee to the quoted price', async () => {
+    const shop = await pluginShop();
+    const prepaid = await request('POST', '/v1/quotes/estimate', {
+      headers: shop.headers,
+      payload: { latitude: dropoff.lat, longitude: dropoff.lng },
+    });
+    const withCash = await request('POST', '/v1/quotes/estimate', {
+      headers: shop.headers,
+      payload: {
+        latitude: dropoff.lat,
+        longitude: dropoff.lng,
+        cash_on_delivery: '20000.00',
+      },
+    });
+    const extra =
+      Number(withCash.body.data.delivery_fee) - Number(prepaid.body.data.delivery_fee);
+    expect(extra).toBe(200);
+
+    const booked = await request('POST', '/v1/orders', {
+      headers: shop.headers,
+      payload: {
+        reference: 'WC-COD-1',
+        recipient: {
+          name: 'Ada',
+          phone: '08031234567',
+          address: '22 Sample Road',
+          latitude: String(dropoff.lat),
+          longitude: String(dropoff.lng),
+        },
+        cash_on_delivery: '20000.00',
+      },
+    });
+    expect(booked.status).toBe(201);
+    expect(booked.body.data.delivery_fee).toBe(withCash.body.data.delivery_fee);
+  });
+
   it('answers errors in the old shape', async () => {
     const shop = await pluginShop();
     const { status, body } = await request('POST', '/v1/orders', {
