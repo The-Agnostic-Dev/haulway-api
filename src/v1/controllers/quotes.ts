@@ -5,6 +5,7 @@ import { badRequest } from '../../lib/errors.js';
 import { toMajorString } from '../../lib/money.js';
 import { createQuote, estimatedMinutes } from '../../modules/quotes/service.js';
 import { serviceFrom } from '../compat.js';
+import { amount } from './orders.js';
 import { ok } from '../respond.js';
 
 export async function estimate(req: FastifyRequest) {
@@ -20,6 +21,7 @@ export async function estimate(req: FastifyRequest) {
     dropoff,
     service: serviceFrom(body.service),
     size: body.size ?? 'small',
+    codMinor: amount(body.cash_on_delivery, 'cash_on_delivery'),
   });
   return ok({
     delivery_fee: toMajorString(quote.total_minor),
