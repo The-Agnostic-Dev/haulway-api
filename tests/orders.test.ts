@@ -120,6 +120,54 @@ describe('booking', () => {
       (await request('GET', `/v2/orders/${order.id}`, { headers: other.headers })).status,
     ).toBe(404);
   });
+
+  it('does not mark a pickup booked for tomorrow as late', async () => {
+    const shop = await aShop();
+    const scheduledFor = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    scheduledFor.setUTCHours(14, 0, 0, 0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), scheduled_for: scheduledFor.toISOString() },
+    });
+    expect(booked.status).toBe(201);
+    const order = booked.body.data;
+    const stored = await reload(order.id);
+    expect(stored.promised_at!.getTime()).toBeGreaterThanOrEqual(scheduledFor.getTime());
+
+    const listed = await request('GET', '/v2/orders', { headers: shop.headers });
+    const row = listed.body.data.find((entry: { id: string }) => entry.id === order.id);
+    expect(row.is_late).toBe(false);
+
+    const late = await request('GET', '/v2/orders?late=true', { headers: shop.headers });
+    expect(late.body.data.map((entry: { id: string }) => entry.id)).not.toContain(order.id);
+
+    const tracked = await request('GET', `/v2/track/${order.code}`);
+    expect(tracked.status).toBe(200);
+    expect(new Date(tracked.body.data.eta.at).getTime()).toBeGreaterThanOrEqual(
+      scheduledFor.getTime(),
+    );
+  });
+
+  it('keeps an immediate pickup on its usual promise', async () => {
+    const shop = await aShop();
+    const before = Date.now();
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: bookingBody(),
+    });
+    expect(booked.status).toBe(201);
+    const after = Date.now();
+    const stored = await reload(booked.body.data.id);
+    const promised = stored.promised_at!.getTime();
+    expect(promised).toBeGreaterThanOrEqual(before);
+    expect(promised).toBeLessThanOrEqual(after + 30 * 60 * 1000);
+
+    const listed = await request('GET', '/v2/orders', { headers: shop.headers });
+    const row = listed.body.data.find(
+      (entry: { id: string }) => entry.id === booked.body.data.id,
+    );
+    expect(row.is_late).toBe(false);
+  });
 });
 
 describe('cancelling', () => {
