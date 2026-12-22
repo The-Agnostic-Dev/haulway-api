@@ -32,10 +32,11 @@ export async function creditRider(
     amountMinor: number;
     note?: string;
   },
+  now = new Date(),
 ): Promise<EarningRow | null> {
   if (input.amountMinor <= 0) return null;
   const { order } = input;
-  const day = new Date().toISOString().slice(0, 10);
+  const day = businessDate(now, order.city);
   const earning = await one<EarningRow>(
     db,
     `INSERT INTO rider_earnings (id, rider_id, order_id, kind, currency, amount_minor, note, business_date)

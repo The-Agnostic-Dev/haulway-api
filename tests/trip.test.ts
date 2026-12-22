@@ -3,6 +3,8 @@ import { pool, many, tx } from '../src/lib/db.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { outstanding, remit } from '../src/modules/cod/service.js';
 import { tripPay } from '../src/modules/earnings/pay.js';
+import { creditRider, earningsByDay } from '../src/modules/earnings/service.js';
+import { many as manyRows, one } from '../src/lib/db.js';
 import * as trip from '../src/modules/riders/trip.js';
 import { anOrder, aRider, aShop, aStaff, balance, bringTo, reload } from './helpers/fixtures.js';
 
@@ -34,6 +36,35 @@ describe('a delivery', () => {
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(
       Math.round(4 * 3_000 * 0.7),
     );
+  });
+
+  it('credits an earning on the order city business day', async () => {
+    const shop = await aShop({ city: 'lagos' });
+    const rider = await aRider({ city: 'lagos' });
+    const order = await anOrder(shop);
+    const now = new Date('2031-04-14T23:30:00Z');
+    const earning = await tx((db) =>
+      creditRider(
+        db,
+        {
+          riderId: rider.id,
+          order,
+          kind: 'trip',
+          amountMinor: 120_000,
+          note: 'city day',
+        },
+        now,
+      ),
+    );
+    expect(earning?.business_date).toBe('2031-04-15');
+    const line = await one<{ business_date: string }>(
+      pool,
+      `SELECT business_date FROM settlement_lines WHERE order_id = $1 AND kind = 'earning_trip'`,
+      [order.id],
+    );
+    expect(line?.business_date).toBe('2031-04-15');
+    const days = await earningsByDay(pool, rider.id, 'lagos', 1, now);
+    expect(days).toEqual([{ day: '2031-04-15', trips: 1, total_minor: 120_000 }]);
   });
 
   it('needs the right code', async () => {
