@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { config } from '../src/lib/config.js';
 import { pool } from '../src/lib/db.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
@@ -167,6 +168,94 @@ describe('booking', () => {
       (entry: { id: string }) => entry.id === booked.body.data.id,
     );
     expect(row.is_late).toBe(false);
+  });
+});
+
+describe('rescheduling', () => {
+  const slot = () => ({
+    date: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+    startTime: '10:00',
+    endTime: '11:00',
+  });
+
+  it('moves a scheduled pickup without changing its price or tracking link', async () => {
+    const shop = await aShop();
+    const scheduledFor = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    scheduledFor.setUTCHours(14, 0, 0, 0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), scheduled_for: scheduledFor.toISOString() },
+    });
+    expect(booked.status).toBe(201);
+    const order = booked.body.data;
+    const pickupSlot = slot();
+    const response = await request('POST', `/v2/orders/${order.id}/reschedule`, {
+      headers: shop.headers,
+      payload: { pickupSlot },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.data).toEqual({
+      orderId: order.id,
+      trackingUrl: `${config.PUBLIC_WEB_URL}/t/${order.code}`,
+      pickupDate: pickupSlot.date,
+      pickupStartTime: pickupSlot.startTime,
+      pickupEndTime: pickupSlot.endTime,
+      priceMinor: order.fee_minor,
+    });
+  });
+
+  it('refuses an order that is not scheduled', async () => {
+    const shop = await aShop();
+    const order = await anOrder(shop);
+    const response = await request('POST', `/v2/orders/${order.id}/reschedule`, {
+      headers: shop.headers,
+      payload: { pickupSlot: slot() },
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('not_scheduled');
+  });
+
+  it('refuses an order that already has a rider', async () => {
+    const shop = await aShop();
+    const rider = await aRider();
+    const order = await anOrder(shop, {
+      scheduledFor: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+    await bringTo(order, rider.id, 'assigned');
+    const response = await request('POST', `/v2/orders/${order.id}/reschedule`, {
+      headers: shop.headers,
+      payload: { pickupSlot: slot() },
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('already_assigned');
+  });
+
+  it('refuses a full slot and leaves the order unchanged', async () => {
+    const shop = await aShop();
+    const scheduledFor = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    scheduledFor.setUTCHours(14, 0, 0, 0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), scheduled_for: scheduledFor.toISOString() },
+    });
+    expect(booked.status).toBe(201);
+    const before = await reload(booked.body.data.id);
+    const pickupSlot = slot();
+    const weekday = new Date(`${pickupSlot.date}T00:00:00Z`).getUTCDay();
+    await pool.query('UPDATE service_windows SET capacity = 0 WHERE city = $1 AND weekday = $2', [
+      before.city,
+      weekday,
+    ]);
+    const response = await request('POST', `/v2/orders/${before.id}/reschedule`, {
+      headers: shop.headers,
+      payload: { pickupSlot },
+    });
+    expect(response.status).toBe(409);
+    expect(response.body.error.code).toBe('service_full');
+    const after = await reload(before.id);
+    expect(after.scheduled_for).toEqual(before.scheduled_for);
+    expect(after.fee_minor).toBe(before.fee_minor);
+    expect(after.code).toBe(before.code);
   });
 });
 

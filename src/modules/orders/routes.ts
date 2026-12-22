@@ -17,6 +17,7 @@ import {
   latitude,
   listQuery,
   longitude,
+  dayString,
   minorAmount,
   parse,
   trimmed,
@@ -29,7 +30,7 @@ import { cancelOrder } from './cancel.js';
 import { createOrder } from './create.js';
 import { presentEvent, presentListRow, presentOrder } from './presenter.js';
 import { countByStatus, findOrder, listOrders, orderEvents } from './repository.js';
-import { requestReturn, requestRider, updateOrder } from './service.js';
+import { requestReturn, requestRider, reschedulePickup, updateOrder } from './service.js';
 import { ORDER_STATUSES } from './types.js';
 
 const createBody = z.object({
@@ -54,6 +55,11 @@ const patchBody = z.object({
   dropoff_note: trimmed(300).nullable().optional(),
   package_note: trimmed(300).nullable().optional(),
   merchant_reference: trimmed(80).nullable().optional(),
+});
+
+const timeString = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const rescheduleBody = z.object({
+  pickupSlot: z.object({ date: dayString, startTime: timeString, endTime: timeString }),
 });
 
 export const listParams = pageQuery.extend({
@@ -164,6 +170,19 @@ export async function orderRoutes(app: FastifyInstance) {
       refOf(actor),
     );
     return data(presentOrder(order));
+  });
+
+  app.post('/v2/orders/:id/reschedule', async (req) => {
+    const actor = requireMerchant(req, { scope: 'orders:write' });
+    const body = parse(rescheduleBody, req.body);
+    return data(
+      await reschedulePickup(
+        parse(idParam, req.params).id,
+        actor.merchantId,
+        body.pickupSlot,
+        refOf(actor),
+      ),
+    );
   });
 
   app.post('/v2/orders/:id/cancel', async (req) => {

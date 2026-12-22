@@ -18,6 +18,7 @@ Creating an order or a top-up accepts an `Idempotency-Key` header (8 to 120 char
 | `GET /v2/orders` | `status` (comma separated), `q`, `store_id`, `from`, `to`, `late`, `cursor`, `limit` |
 | `GET /v2/orders/:id` | By id or tracking code |
 | `PATCH /v2/orders/:id` | Contact details, until pickup |
+| `POST /v2/orders/:id/reschedule` | Move a scheduled pickup to another free slot; answers with the pickup time and unchanged price |
 | `POST /v2/orders/:id/cancel` | Free for 5 minutes after a rider was found, then half the fee |
 | `POST /v2/orders/:id/request-rider` | Look for a rider again |
 | `GET /v2/track/:code` | Public |
