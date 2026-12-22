@@ -2,10 +2,18 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { one, pool } from '../src/lib/db.js';
+import { config } from '../src/lib/config.js';
 import { verifyTimestamped } from '../src/lib/crypto.js';
+import { newId } from '../src/lib/ids.js';
 import { drainJobs } from '../src/modules/jobs/runner.js';
-import { createEndpoint, type DeliveryRow } from '../src/modules/webhooks/service.js';
+import {
+  createEndpoint,
+  deliver,
+  getEndpoint,
+  type DeliveryRow,
+} from '../src/modules/webhooks/service.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
+import { request } from './helpers/app.js';
 import { anOrder, aShop } from './helpers/fixtures.js';
 
 const received: { headers: Record<string, any>; body: string }[] = [];
@@ -73,5 +81,55 @@ describe('merchant webhooks', () => {
     const wait = delivery.next_attempt_at!.getTime() - Date.now();
     expect(wait).toBeGreaterThan(50_000);
     expect(wait).toBeLessThan(61_000);
+  });
+
+  it('only disables an address after consecutive failures', async () => {
+    const shop = await aShop();
+    const endpoint = await createEndpoint(pool, shop.merchant.id, {
+      url,
+      events: ['order.cancelled'],
+    });
+    const attempt = async (status: number) => {
+      answer = status;
+      const delivery = await one<{ id: string }>(
+        pool,
+        `INSERT INTO webhook_deliveries (id, endpoint_id, event_id, event_type, payload)
+         VALUES ($1, $2, $3, 'order.cancelled', '{}'::jsonb) RETURNING id`,
+        [newId('whd'), endpoint.id, newId('evt')],
+      );
+      await deliver(delivery!.id, { manual: true });
+    };
+    const current = () => getEndpoint(pool, shop.merchant.id, endpoint.id);
+
+    await attempt(500);
+    await attempt(500);
+    await attempt(500);
+    expect(await current()).toMatchObject({ is_active: true, failure_count: 3 });
+
+    await attempt(200);
+    expect(await current()).toMatchObject({ is_active: true, failure_count: 0 });
+
+    for (let i = 0; i < config.WEBHOOK_DISABLE_AFTER - 1; i++) await attempt(500);
+    expect(await current()).toMatchObject({
+      is_active: true,
+      failure_count: config.WEBHOOK_DISABLE_AFTER - 1,
+    });
+
+    await attempt(500);
+    const disabled = await current();
+    expect(disabled).toMatchObject({
+      is_active: false,
+      failure_count: config.WEBHOOK_DISABLE_AFTER,
+    });
+    expect(disabled.disabled_at).not.toBeNull();
+
+    const response = await request('PATCH', `/v2/webhooks/${endpoint.id}`, {
+      headers: shop.headers,
+      payload: { is_active: true },
+    });
+    expect(response.status).toBe(200);
+    const body = (response as any).body ?? (response as any).json;
+    if (body) expect(body).toMatchObject({ is_active: true, failure_count: 0 });
+    expect(await current()).toMatchObject({ is_active: true, failure_count: 0 });
   });
 });
