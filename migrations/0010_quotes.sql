@@ -1,0 +1,22 @@
+CREATE TABLE quotes (
+  id             text PRIMARY KEY,
+  merchant_id    text NOT NULL REFERENCES merchants (id) ON DELETE CASCADE,
+  store_id       text NOT NULL REFERENCES stores (id),
+  city           text NOT NULL,
+  service        text NOT NULL DEFAULT 'standard',
+  package_size   text NOT NULL,
+  distance_m     integer NOT NULL,
+  currency       text NOT NULL,
+  subtotal_minor integer NOT NULL,
+  surcharge_minor integer NOT NULL DEFAULT 0,
+  discount_minor integer NOT NULL DEFAULT 0,
+  total_minor    integer NOT NULL,
+  lines          jsonb NOT NULL,
+  rate_card_id   text NOT NULL REFERENCES rate_cards (id),
+  promo_code     text,
+  dropoff_lat    double precision NOT NULL,
+  dropoff_lng    double precision NOT NULL,
+  expires_at     timestamptz NOT NULL,
+  used_at        timestamptz,
+  created_at     timestamptz NOT NULL DEFAULT now()
+);

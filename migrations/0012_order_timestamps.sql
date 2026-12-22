@@ -1,0 +1,12 @@
+ALTER TABLE orders ADD COLUMN confirmed_at timestamptz;
+ALTER TABLE orders ADD COLUMN assigned_at timestamptz;
+ALTER TABLE orders ADD COLUMN picked_up_at timestamptz;
+ALTER TABLE orders ADD COLUMN delivered_at timestamptz;
+ALTER TABLE orders ADD COLUMN cancelled_at timestamptz;
+ALTER TABLE orders ADD COLUMN cancel_reason text;
+ALTER TABLE orders ADD COLUMN scheduled_for timestamptz;
+ALTER TABLE orders ADD COLUMN promised_at timestamptz;
+ALTER TABLE orders ADD COLUMN attempts integer NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN delivery_code text;
+CREATE INDEX orders_scheduled_idx ON orders (scheduled_for) WHERE status = 'confirmed';
+CREATE INDEX orders_rider_idx ON orders (rider_id, status);
