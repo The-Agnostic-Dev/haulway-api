@@ -112,4 +112,48 @@ describe('payouts', () => {
     expect(after.every((l) => l.status === 'open')).toBe(true);
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
   });
+
+  it('reopen paid lines when the bank sends the payout back', async () => {
+    const rider = await aRider();
+    const shop = await aShop();
+    await bringTo(await anOrder(shop), rider.id, 'delivered');
+    await bringTo(await anOrder(shop), rider.id, 'delivered');
+    const lines = await many<{ id: string; amount_minor: number }>(
+      pool,
+      'SELECT * FROM settlement_lines WHERE payee_id = $1',
+      [rider.id],
+    );
+    const total = lines.reduce((sum, l) => sum + l.amount_minor, 0);
+    const ids = lines.map((l) => l.id);
+    const payoutId = newId('pyt');
+    expect((await claim(payoutId, ids)).status).toBe(200);
+    expect((await sendEvent(payoutId, 1, rider.id, total, 'sent')).status).toBe(200);
+    expect((await sendEvent(payoutId, 2, rider.id, total, 'paid')).status).toBe(200);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(0);
+
+    expect((await sendEvent(payoutId, 3, rider.id, total, 'reversed')).status).toBe(200);
+
+    const after = await many<{
+      status: string;
+      payout_id: string | null;
+      settled_at: Date | null;
+    }>(
+      pool,
+      'SELECT status, payout_id, settled_at FROM settlement_lines WHERE payee_id = $1',
+      [rider.id],
+    );
+    expect(after).toHaveLength(lines.length);
+    expect(
+      after.every((l) => l.status === 'open' && l.payout_id === null && l.settled_at === null),
+    ).toBe(true);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+
+    const nextPayoutId = newId('pyt');
+    expect((await claim(nextPayoutId, ids)).status).toBe(200);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+    expect((await sendEvent(nextPayoutId, 1, rider.id, total, 'sent')).status).toBe(200);
+    expect((await sendEvent(nextPayoutId, 2, rider.id, total, 'paid')).status).toBe(200);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(0);
+    expect(await checkLedger(pool)).toEqual([]);
+  });
 });
