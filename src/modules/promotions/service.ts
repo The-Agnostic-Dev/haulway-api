@@ -75,7 +75,7 @@ export async function validatePromotion(
   if (promo.first_order_only) {
     const earlier = await one(
       db,
-      `SELECT 1 FROM orders WHERE merchant_id = $1 AND status NOT IN ('draft', 'quoted') LIMIT 1`,
+      `SELECT 1 FROM orders WHERE merchant_id = $1 AND status = 'delivered' LIMIT 1`,
       [input.merchantId],
     );
     if (earlier) throw refuse('first_order_only', 'This code is only for a first delivery');

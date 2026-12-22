@@ -80,6 +80,42 @@ describe('booking', () => {
     expect(again.body.error.code).toBe('quote_used');
   });
 
+  it('lets a cancelled first booking use the first-delivery code again', async () => {
+    const shop = await aShop();
+    const { dropoff } = placesIn('lagos');
+    const quote = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: { dropoff, service: 'standard', package_size: 'small', promo_code: 'WELCOME' },
+    });
+    expect(quote.status).toBe(201);
+    expect(quote.body.data.discount_minor).toBeGreaterThan(0);
+    const first = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), quote_id: quote.body.data.id },
+    });
+    expect(first.status).toBe(201);
+
+    await cancelOrder(
+      first.body.data.id,
+      { type: 'merchant', id: null },
+      { reason: 'Wrong phone number' },
+    );
+    expect((await reload(first.body.data.id)).status).toBe('cancelled');
+
+    const again = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: { dropoff, service: 'standard', package_size: 'small', promo_code: 'WELCOME' },
+    });
+    expect(again.status).toBe(201);
+    expect(again.body.data.discount_minor).toBeGreaterThan(0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), quote_id: again.body.data.id },
+    });
+    expect(booked.status).toBe(201);
+    expect(booked.body.data.fee_minor).toBe(again.body.data.total_minor);
+  });
+
   it('does not show the deliveries of another shop', async () => {
     const order = await anOrder(await aShop());
     const other = await aShop();
