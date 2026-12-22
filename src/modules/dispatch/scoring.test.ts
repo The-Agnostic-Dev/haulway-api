@@ -31,6 +31,38 @@ describe('rank', () => {
     const twins = [{ ...rider, riderId: 'rid_b' }, rider];
     expect(rank(twins, 6_000).map((c) => c.riderId)).toEqual(['rid_a', 'rid_b']);
   });
+
+  it('puts the shortest travel time first even when another rider scores higher', () => {
+    const slow = {
+      ...rider,
+      riderId: 'rid_slow',
+      vehicleType: 'bicycle',
+      distanceM: 2_000,
+      rating: 5,
+      idleSeconds: 3_600,
+    };
+    const fast = {
+      ...rider,
+      riderId: 'rid_fast',
+      vehicleType: 'motorbike',
+      distanceM: 1_500,
+      rating: 3,
+      idleSeconds: 0,
+    };
+    expect(rank([slow, fast], 6_000).map((c) => c.riderId)).toEqual(['rid_fast', 'rid_slow']);
+  });
+
+  it('uses active orders to break an ETA tie', () => {
+    const free = { ...rider, riderId: 'rid_free', activeOrders: 0 };
+    const busy = {
+      ...rider,
+      riderId: 'rid_busy',
+      activeOrders: 2,
+      rating: 5,
+      idleSeconds: 3_600,
+    };
+    expect(rank([busy, free], 6_000).map((c) => c.riderId)).toEqual(['rid_free', 'rid_busy']);
+  });
 });
 
 it('only lets cars and vans take large parcels', () => {

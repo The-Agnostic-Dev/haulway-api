@@ -2,12 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { many, pool } from '../src/lib/db.js';
 import { acceptOffer, declineOffer, type OfferRow } from '../src/modules/dispatch/offers.js';
 import { runRound, startDispatch } from '../src/modules/dispatch/service.js';
-import { anOrder, aRider, aShop, reload } from './helpers/fixtures.js';
+import { anOrder, aRider, aShop, bringTo, reload } from './helpers/fixtures.js';
 
 const offersOf = (orderId: string) =>
   many<OfferRow>(
     pool,
     'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, score DESC',
+    [orderId],
+  );
+const offersInOrder = (orderId: string) =>
+  many<OfferRow>(
+    pool,
+    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, ctid',
     [orderId],
   );
 const jobsOf = (orderId: string) =>
@@ -45,6 +51,68 @@ describe('dispatch', () => {
       'withdrawn',
       'withdrawn',
     ]);
+  });
+
+  it('asks a rider again in a later round after their offer expires', async () => {
+    await nobodyElse();
+    const shop = await aShop();
+    const rider = await aRider();
+    const order = await anOrder(shop);
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    const [offer] = await offersOf(order.id);
+    await pool.query(`UPDATE dispatch_offers SET status = 'expired' WHERE id = $1`, [offer!.id]);
+    await runRound({ orderId: order.id, round: 2, startRound: 1 });
+    const again = (await offersOf(order.id)).filter(
+      (o) => o.rider_id === rider.id && o.round === 2,
+    );
+    expect(again).toHaveLength(1);
+  });
+
+  it('does not ask again a rider who declined', async () => {
+    await nobodyElse();
+    const shop = await aShop();
+    const rider = await aRider();
+    const order = await anOrder(shop);
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    const [offer] = await offersOf(order.id);
+    await declineOffer(offer!.id, rider.id, 'Too far');
+    await runRound({ orderId: order.id, round: 2, startRound: 1 });
+    const again = (await offersOf(order.id)).filter(
+      (o) => o.rider_id === rider.id && o.round === 2,
+    );
+    expect(again).toHaveLength(0);
+  });
+
+  it('offers the rider with the shortest travel time first', async () => {
+    await nobodyElse();
+    const shop = await aShop();
+    const nearVan = await aRider({ vehicle: 'van', at: { lat: 6.5083 + 0.009, lng: 3.3667 } });
+    const farBike = await aRider({
+      vehicle: 'motorbike',
+      at: { lat: 6.5083 + 0.011, lng: 3.3667 },
+    });
+    const order = await anOrder(shop);
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    expect((await offersInOrder(order.id)).map((o) => o.rider_id)).toEqual([
+      farBike.id,
+      nearVan.id,
+    ]);
+  });
+
+  it('breaks a travel-time tie by active order count', async () => {
+    await nobodyElse();
+    const shop = await aShop();
+    const free = await aRider();
+    const busy = await aRider();
+    const existing = await anOrder(shop);
+    await bringTo(existing, busy.id, 'assigned');
+    const order = await anOrder(shop);
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    expect((await offersInOrder(order.id)).map((o) => o.rider_id)).toEqual([free.id, busy.id]);
   });
 
   it('does not ask riders who carry too much cash or cannot carry the parcel', async () => {

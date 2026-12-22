@@ -1,3 +1,4 @@
+import { travelMinutes } from '../../lib/geo.js';
 import type { PackageSize } from '../pricing/engine.js';
 
 export interface Candidate {
@@ -34,11 +35,15 @@ export function score(c: Candidate, radiusM: number): number {
 }
 
 export function rank(candidates: Candidate[], radiusM: number): (Candidate & { score: number })[] {
+  const eta = (c: Candidate) => travelMinutes(c.distanceM, c.vehicleType);
   return candidates
     .map((c) => ({ ...c, score: score(c, radiusM) }))
     .sort(
       (a, b) =>
-        b.score - a.score || a.distanceM - b.distanceM || a.riderId.localeCompare(b.riderId),
+        eta(a) - eta(b) ||
+        a.activeOrders - b.activeOrders ||
+        b.score - a.score ||
+        a.riderId.localeCompare(b.riderId),
     );
 }
 
