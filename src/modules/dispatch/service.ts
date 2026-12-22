@@ -41,9 +41,18 @@ export async function runRound(input: { orderId: string; round: number; startRou
     if (order.status !== 'searching') return;
     await db.query(
       `UPDATE dispatch_offers SET status = 'expired', answered_at = now()
-        WHERE order_id = $1 AND status = 'offered'`,
+        WHERE order_id = $1 AND status = 'offered' AND expires_at <= now()`,
       [order.id],
     );
+
+    const live = await one<{ id: string }>(
+      db,
+      `SELECT id FROM dispatch_offers
+        WHERE order_id = $1 AND status = 'offered' AND expires_at > now()
+        LIMIT 1`,
+      [order.id],
+    );
+    if (live) return;
 
     const startRound = input.startRound ?? 1;
     const step = input.round - startRound + 1;

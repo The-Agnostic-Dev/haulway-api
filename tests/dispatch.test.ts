@@ -154,4 +154,47 @@ describe('dispatch', () => {
     );
     expect(mails).toHaveLength(1);
   });
+
+  it('keeps a live offer window open when a stale round job runs early', async () => {
+    await nobodyElse();
+    const shop = await aShop();
+    const riders = [];
+    for (const d of [0.002, 0.004, 0.006, 0.012, 0.016, 0.02]) {
+      riders.push(await aRider({ at: { lat: 6.5083 + d, lng: 3.3667 } }));
+    }
+    const order = await anOrder(shop);
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+
+    const first = await offersOf(order.id);
+    expect(first.map((o) => o.rider_id)).toEqual(riders.slice(0, 3).map((r) => r.id));
+    const window = new Map(first.map((o) => [o.id, o.expires_at]));
+
+    await declineOffer(first[0]!.id, riders[0]!.id, 'Too far');
+    const live = (await offersOf(order.id)).filter((o) => o.status === 'offered');
+    expect(live.map((o) => o.rider_id).sort()).toEqual([riders[1]!.id, riders[2]!.id].sort());
+    for (const offer of live) expect(offer.expires_at).toEqual(window.get(offer.id));
+
+    await declineOffer(first[1]!.id, riders[1]!.id, 'Too far');
+    await declineOffer(first[2]!.id, riders[2]!.id, 'Too far');
+    await runRound({ orderId: order.id, round: 2, startRound: 1 });
+    const second = (await offersOf(order.id)).filter(
+      (o) => o.round === 2 && o.status === 'offered',
+    );
+    expect(second.length).toBeGreaterThan(0);
+    const secondWindow = new Map(second.map((o) => [o.id, o.expires_at]));
+
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    const after = (await offersOf(order.id)).filter(
+      (o) => o.round === 2 && o.status === 'offered',
+    );
+    expect(after.map((o) => o.id).sort()).toEqual(second.map((o) => o.id).sort());
+    for (const offer of after) expect(offer.expires_at).toEqual(secondWindow.get(offer.id));
+
+    const target = after[0]!;
+    await acceptOffer(target.id, target.rider_id);
+    const assigned = await reload(order.id);
+    expect(assigned.status).toBe('assigned');
+    expect(assigned.rider_id).toBe(target.rider_id);
+  });
 });
