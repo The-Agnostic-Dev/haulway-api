@@ -7,7 +7,7 @@ import { addMinutes, atLocalTime } from '../../lib/time.js';
 import { scheduleDispatch } from '../dispatch/schedule.js';
 import { cancelJobs } from '../jobs/queue.js';
 import { getMerchant, settingsOf } from '../merchants/service.js';
-import { checkAvailability } from '../quotes/availability.js';
+import { checkAvailability } from '../calendar/service.js';
 import { estimatedMinutes } from '../quotes/service.js';
 import { recordEvent, transition } from './machine.js';
 import { lockOrder } from './repository.js';
@@ -103,7 +103,7 @@ export async function reschedulePickup(
     }
     const start = atLocalTime(slot.date, slot.startTime, order.city);
     const availability = await checkAvailability(db, order.city, 'scheduled', start);
-    if (!availability.ok) {
+    if (!availability.available) {
       const code =
         availability.reason === 'closed'
           ? 'service_closed'
@@ -128,7 +128,7 @@ export async function reschedulePickup(
       actor,
       data: { scheduled_for: start, pickup_slot: slot },
     });
-    await cancelJobs(db, order.id);
+    await cancelJobs(db, 'dispatch.start', order.id);
     const merchant = await getMerchant(db, merchantId);
     if (settingsOf(merchant).auto_dispatch) {
       await scheduleDispatch(db, { ...order, scheduled_for: start });
