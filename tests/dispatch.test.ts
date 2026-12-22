@@ -72,6 +72,36 @@ describe('dispatch', () => {
     expect(await offersOf(order.id)).toHaveLength(1);
   });
 
+  it('offers an Accra cash-on-delivery order to an online Accra rider', async () => {
+    await nobodyElse();
+    const shop = await aShop({ city: 'accra' });
+    const rider = await aRider({ city: 'accra' });
+    const order = await anOrder(shop, { codMinor: 50_000 });
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    const offers = await offersOf(order.id);
+    expect(offers.map((o) => o.rider_id)).toEqual([rider.id]);
+
+    await acceptOffer(offers[0]!.id, rider.id);
+    expect((await reload(order.id)).status).toBe('assigned');
+    const mails = await many(
+      pool,
+      `SELECT 1 FROM notifications WHERE template = 'no_rider_found' AND order_id = $1`,
+      [order.id],
+    );
+    expect(mails).toHaveLength(0);
+  });
+
+  it('still offers a prepaid Accra order to an online Accra rider', async () => {
+    await nobodyElse();
+    const shop = await aShop({ city: 'accra' });
+    const rider = await aRider({ city: 'accra' });
+    const order = await anOrder(shop, { codMinor: 0 });
+    await startDispatch(order.id);
+    await runRound({ orderId: order.id, round: 1, startRound: 1 });
+    expect((await offersOf(order.id)).map((o) => o.rider_id)).toEqual([rider.id]);
+  });
+
   it('gives up after six rounds and tells the shop', async () => {
     await nobodyElse();
     const shop = await aShop();
