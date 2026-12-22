@@ -40,7 +40,7 @@ export async function findCandidates(
             extract(epoch FROM now() - COALESCE(
               (SELECT max(o.delivered_at) FROM orders o WHERE o.rider_id = r.id), r.updated_at))::int AS idle_seconds,
             (SELECT count(*)::int FROM dispatch_offers d WHERE d.rider_id = r.id
-                AND d.status IN ('declined', 'expired') AND d.created_at > now() - interval '2 hours') AS recent_declines,
+                AND d.status = 'declined' AND d.created_at > now() - interval '2 hours') AS recent_declines,
             COALESCE((SELECT sum(c.collected_minor) FROM cod_collections c
                        WHERE c.rider_id = r.id AND c.status = 'with_rider'), 0)::bigint AS cash_minor
        FROM riders r JOIN rider_locations l ON l.rider_id = r.id
@@ -48,7 +48,7 @@ export async function findCandidates(
         AND l.recorded_at > now() - make_interval(secs => $2)
         AND l.lat BETWEEN $3 AND $4 AND l.lng BETWEEN $5 AND $6
         AND NOT EXISTS (SELECT 1 FROM dispatch_offers d WHERE d.order_id = $8 AND d.rider_id = r.id
-                          AND d.status IN ('offered', 'declined', 'expired', 'dropped'))`,
+                          AND d.status IN ('offered', 'declined', 'dropped'))`,
     [
       order.city,
       config.LOCATION_STALE_SECONDS,
