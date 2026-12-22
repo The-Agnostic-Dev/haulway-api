@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { config } from '../src/lib/config.js';
 import { one, pool } from '../src/lib/db.js';
 import { claimJobs, enqueue, failJob } from '../src/modules/jobs/queue.js';
 import { onJob } from '../src/modules/jobs/registry.js';
@@ -50,10 +51,13 @@ describe('the worker', () => {
   it('picks up new jobs', async () => {
     const worker = new Worker();
     worker.start();
-    await sleep(100);
-    await enqueue(pool, 'test.note', { name: 'live' });
-    await sleep(412);
-    expect(seen).toContain('live');
-    await worker.stop();
+    try {
+      await sleep(100);
+      await enqueue(pool, 'test.note', { name: 'live' });
+      await sleep(config.WORKER_POLL_MS + 200);
+      expect(seen).toContain('live');
+    } finally {
+      await worker.stop();
+    }
   });
 });
