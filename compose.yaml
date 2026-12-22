@@ -1,0 +1,54 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: haulway
+      POSTGRES_PASSWORD: haulway
+      POSTGRES_DB: haulway
+    ports: ["5432:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U haulway"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  setup:
+    build: .
+    command: ["node", "dist/cli/seed.js"]
+    environment: &env
+      NODE_ENV: development
+      DATABASE_URL: postgres://haulway:haulway@db:5432/haulway
+      DEV_TOOLS: "true"
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: .
+    environment:
+      <<: *env
+      PAYLINK_BASE_URL: http://localhost:5127/_dev/paylink
+      MOBICASH_BASE_URL: http://localhost:5127/_dev/mobicash
+      PAYOUTS_URL: ${PAYOUTS_URL:-http://host.docker.internal:5129}
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    ports: ["5127:5127"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:5127/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build: .
+    command: ["node", "dist/worker/main.js"]
+    environment:
+      <<: *env
+      PAYLINK_BASE_URL: http://api:5127/_dev/paylink
+      MOBICASH_BASE_URL: http://api:5127/_dev/mobicash
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  db:
