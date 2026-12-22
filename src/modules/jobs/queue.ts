@@ -18,6 +18,27 @@ export interface EnqueueOptions {
   maxAttempts?: number;
 }
 
+type JobAddedListener = () => void;
+const jobAddedListeners = new Set<JobAddedListener>();
+
+/** Registers a listener called when a job is added in this process. Returns an unsubscribe function. */
+export function onJobAdded(listener: JobAddedListener): () => void {
+  jobAddedListeners.add(listener);
+  return () => {
+    jobAddedListeners.delete(listener);
+  };
+}
+
+function notifyJobAdded() {
+  for (const listener of jobAddedListeners) {
+    try {
+      listener();
+    } catch {
+      // a listener must never make adding a job fail
+    }
+  }
+}
+
 /** Adds a job. With a dedupe key, a job that is still waiting or running is not added twice. */
 export async function enqueue(db: Db, kind: string, payload: object, options: EnqueueOptions = {}) {
   await db.query(
@@ -34,6 +55,7 @@ export async function enqueue(db: Db, kind: string, payload: object, options: En
       options.maxAttempts ?? 8,
     ],
   );
+  notifyJobAdded();
 }
 
 export function claimJobs(db: Db, workerId: string, limit: number): Promise<Job[]> {

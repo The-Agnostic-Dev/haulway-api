@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { config } from '../../lib/config.js';
 import { pool } from '../../lib/db.js';
 import { logger } from '../../lib/logger.js';
-import { claimJobs, completeJob, failJob, releaseStuckJobs, type Job } from './queue.js';
+import { claimJobs, completeJob, failJob, onJobAdded, releaseStuckJobs, type Job } from './queue.js';
 import { handlerFor } from './registry.js';
 
 export async function runJob(job: Job): Promise<boolean> {
@@ -14,7 +14,11 @@ export async function runJob(job: Job): Promise<boolean> {
     return true;
   } catch (error) {
     logger.warn({ err: error, job: job.id, kind: job.kind, attempt: job.attempts }, 'job failed');
-    await failJob(pool, job, error as Error);
+    try {
+      await failJob(pool, job, error as Error);
+    } catch (failError) {
+      logger.error({ err: failError, job: job.id, kind: job.kind }, 'could not record job failure');
+    }
     return false;
   }
 }
@@ -36,10 +40,34 @@ export class Worker {
   private stopping = false;
   private readonly active = new Set<Promise<unknown>>();
   private loop: Promise<void> | null = null;
+  private wake: (() => void) | null = null;
+  private unsubscribe: (() => void) | null = null;
 
   start() {
     logger.info({ worker: this.id }, 'worker started');
+    this.unsubscribe = onJobAdded(() => this.wakeUp());
     this.loop = this.run();
+  }
+
+  private wakeUp() {
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  private pause(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        if (this.wake === finish) this.wake = null;
+        resolve();
+      };
+      const timer = setTimeout(finish, config.WORKER_POLL_MS);
+      this.wake = finish;
+    });
   }
 
   private async run() {
@@ -57,7 +85,7 @@ export class Worker {
           const running = runJob(job).finally(() => this.active.delete(running));
           this.active.add(running);
         }
-        if (jobs.length === 0) await sleep(config.WORKER_POLL_MS);
+        if (jobs.length === 0 && !this.stopping) await this.pause();
       } catch (error) {
         logger.error({ err: error }, 'worker loop failed');
         await sleep(2_000);
@@ -67,6 +95,9 @@ export class Worker {
 
   async stop() {
     this.stopping = true;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    this.wakeUp();
     await this.loop;
     await Promise.allSettled(this.active);
   }
