@@ -55,6 +55,10 @@ export async function applyPayoutEvent(event: PayoutEvent): Promise<{ applied: b
       incoming.id,
     ]))!;
     if (event.sequence <= current.last_sequence) {
+      if (incoming.status === 'reversed' && current.status === 'reversed') {
+        await onStatusChange(db, current.status, event);
+        return { applied: true };
+      }
       logger.info({ payout: incoming.id, sequence: event.sequence }, 'old payout event ignored');
       return { applied: false };
     }
@@ -84,7 +88,7 @@ export async function applyPayoutEvent(event: PayoutEvent): Promise<{ applied: b
 
 async function onStatusChange(db: pg.PoolClient, before: PayoutStatus, event: PayoutEvent) {
   const p = event.payout;
-  if (p.status === before) return;
+  if (p.status === before && p.status !== 'reversed') return;
   const wallet = payable(p.payee_type, p.payee_id, p.currency);
   const owner = p.payee_type === 'merchant' ? { merchantId: p.payee_id } : { riderId: p.payee_id };
   const details = {
@@ -128,9 +132,11 @@ async function onStatusChange(db: pg.PoolClient, before: PayoutStatus, event: Pa
       });
     }
     await reopenLines(db, p.id);
-    await publish(db, 'payout.failed', {
-      ...owner,
-      data: { ...details, reason: p.failure_reason },
-    });
+    if (p.status !== before) {
+      await publish(db, 'payout.failed', {
+        ...owner,
+        data: { ...details, reason: p.failure_reason },
+      });
+    }
   }
 }
