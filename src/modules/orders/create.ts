@@ -259,7 +259,7 @@ async function insertOrder(
           dropoffZone?.id ?? null,
           newDeliveryCode(),
           input.scheduledFor ?? null,
-          addMinutes(new Date(), estimatedMinutes(quote.distance_m)),
+          addMinutes(input.scheduledFor ?? new Date(), estimatedMinutes(quote.distance_m)),
           createdBy,
         ],
       ))!;
