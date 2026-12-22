@@ -1,4 +1,5 @@
 import { many, one, type Db } from '../../lib/db.js';
+import { logger } from '../../lib/logger.js';
 
 export interface Job<P = any> {
   id: number;
@@ -62,13 +63,17 @@ export function backoffSeconds(attempt: number): number {
 
 export async function failJob(db: Db, job: Job, error: Error) {
   const dead = job.attempts >= job.max_attempts;
-  await db.query(
-    `UPDATE jobs SET status = $2, last_error = $3, locked_at = NULL, locked_by = NULL,
-            run_at = now() + make_interval(secs => $4),
-            finished_at = CASE WHEN $2 = 'dead' THEN now() END
-      WHERE id = $1`,
-    [job.id, dead ? 'dead' : 'ready', error.message.slice(0, 2000), backoffSeconds(job.attempts)],
-  );
+  try {
+    await db.query(
+      `UPDATE jobs SET status = $2, last_error = $3, locked_at = NULL, locked_by = NULL,
+              run_at = now() + make_interval(secs => $4),
+              finished_at = CASE WHEN $2 = 'dead' THEN now() END
+        WHERE id = $1`,
+      [job.id, dead ? 'dead' : 'ready', error.message.slice(0, 2000), backoffSeconds(job.attempts)],
+    );
+  } catch (failed) {
+    logger.warn({ err: failed, job: job.id, kind: job.kind }, 'could not record job failure');
+  }
 }
 
 /** Jobs whose worker died come back. Their attempt still counts. */

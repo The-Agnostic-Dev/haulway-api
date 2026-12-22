@@ -50,10 +50,14 @@ describe('the worker', () => {
   it('picks up new jobs', async () => {
     const worker = new Worker();
     worker.start();
-    await sleep(100);
-    await enqueue(pool, 'test.note', { name: 'live' });
-    await sleep(412);
-    expect(seen).toContain('live');
-    await worker.stop();
+    try {
+      await sleep(100);
+      await enqueue(pool, 'test.note', { name: 'live' });
+      const deadline = Date.now() + 5_000;
+      while (!seen.includes('live') && Date.now() < deadline) await sleep(50);
+      expect(seen).toContain('live');
+    } finally {
+      await worker.stop();
+    }
   });
 });

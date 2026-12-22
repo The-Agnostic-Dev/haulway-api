@@ -14,7 +14,11 @@ export async function runJob(job: Job): Promise<boolean> {
     return true;
   } catch (error) {
     logger.warn({ err: error, job: job.id, kind: job.kind, attempt: job.attempts }, 'job failed');
-    await failJob(pool, job, error as Error);
+    try {
+      await failJob(pool, job, error as Error);
+    } catch (failed) {
+      logger.error({ err: failed, job: job.id, kind: job.kind }, 'could not record job failure');
+    }
     return false;
   }
 }
