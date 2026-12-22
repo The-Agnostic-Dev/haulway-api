@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { config } from '../src/lib/config.js';
 import { hmacHex, signTimestamped } from '../src/lib/crypto.js';
 import { newId } from '../src/lib/ids.js';
-import { pool } from '../src/lib/db.js';
+import { many, pool } from '../src/lib/db.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { approveRefund, refundableMinor, requestRefund } from '../src/modules/refunds/service.js';
 import { request } from './helpers/app.js';
@@ -146,5 +146,59 @@ describe('refunds', () => {
     expect((await approveRefund(refund.id, { userId: colleague.id, role: 'support' })).status).toBe(
       'completed',
     );
+  });
+
+  it('refuse a second card refund while the first is with the provider', async () => {
+    const shop = await aShop();
+    const rider = await aRider();
+    const support = await aStaff('support');
+    const finance = await aStaff('finance');
+    const order = await anOrder(shop);
+    await bringTo(order, rider.id, 'delivered');
+    const paymentId = newId('pay');
+    await pool.query(
+      `INSERT INTO payments (id, order_id, merchant_id, purpose, provider, provider_ref, currency, amount_minor, status, paid_at)
+       VALUES ($1, $2, $3, 'delivery', 'paylink', $4, $5, $6, 'succeeded', now())`,
+      [
+        paymentId,
+        order.id,
+        shop.merchant.id,
+        `ref_${paymentId}`,
+        shop.merchant.currency,
+        order.fee_minor,
+      ],
+    );
+    const full = order.fee_minor;
+    const first = await requestRefund({
+      orderId: order.id,
+      amountMinor: full,
+      destination: 'source',
+      reason: 'Late',
+      requestedBy: support.id,
+    });
+    await approveRefund(first.id, { userId: finance.id, role: 'finance' });
+    await pool.query(`UPDATE refunds SET status = 'processing' WHERE id = $1`, [first.id]);
+    await expect(
+      requestRefund({
+        orderId: order.id,
+        amountMinor: full,
+        destination: 'source',
+        reason: 'Late again',
+        requestedBy: support.id,
+      }),
+    ).rejects.toMatchObject({ status: 400, code: 'too_much', details: { refundable_minor: 0 } });
+    const refunds = await many<{ id: string; amount_minor: number }>(
+      pool,
+      'SELECT id, amount_minor FROM refunds WHERE order_id = $1',
+      [order.id],
+    );
+    expect(refunds).toHaveLength(1);
+    expect(refunds.reduce((sum, refund) => sum + refund.amount_minor, 0)).toBe(full);
+    const jobs = await many<{ payload: { refundId: string } }>(
+      pool,
+      `SELECT payload FROM jobs WHERE kind = 'refund.send' AND payload->>'refundId' = ANY($1::text[])`,
+      [refunds.map((refund) => refund.id)],
+    );
+    expect(jobs.map((job) => job.payload.refundId)).toEqual([first.id]);
   });
 });
