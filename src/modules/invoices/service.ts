@@ -56,7 +56,7 @@ const chargesInPeriod = (db: Db, merchantId: string, from: Date, to: Date) =>
     `SELECT j.id AS journal_id, j.kind, j.description, j.order_id, (-e.amount_minor)::bigint AS amount_minor
        FROM ledger_entries e JOIN ledger_journals j ON j.id = e.journal_id JOIN wallets w ON w.id = e.wallet_id
       WHERE w.owner_type = 'merchant' AND w.owner_id = $1 AND w.kind = 'main'
-        AND j.kind IN ('delivery_fee', 'waiting_fee')
+        AND j.kind IN ('delivery_fee', 'waiting_fee', 'delivery_fee_refund')
         AND e.created_at >= $2 AND e.created_at < $3 ORDER BY e.id`,
     [merchantId, from, to],
   );
