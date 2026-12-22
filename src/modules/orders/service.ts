@@ -89,7 +89,7 @@ export async function reschedulePickup(
   return tx(async (db) => {
     const order = await lockOrder(db, id);
     if (order.merchant_id !== merchantId) throw conflict('not_yours', 'This is not your delivery');
-    if (order.service !== 'scheduled' || order.scheduled_for === null) {
+    if (order.scheduled_for === null) {
       throw conflict('not_scheduled', 'This delivery does not have a scheduled pickup');
     }
     if (order.rider_id || WITH_RIDER.includes(order.status)) {
