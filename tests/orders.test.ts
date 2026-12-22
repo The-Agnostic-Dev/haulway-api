@@ -3,7 +3,7 @@ import { pool } from '../src/lib/db.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { request } from './helpers/app.js';
-import { anOrder, aRider, aShop, balance, bringTo, placesIn, reload } from './helpers/fixtures.js';
+import { anOrder, aRider, aShop, balance, bringTo, fund, placesIn, reload } from './helpers/fixtures.js';
 
 const bookingBody = (cod = 0) => ({
   recipient: { name: 'Ada Obi', phone: '0803 123 4567' },
@@ -46,6 +46,39 @@ describe('booking', () => {
       shop.merchant.id,
     ]);
     expect(rows).toHaveLength(0);
+  });
+
+  it('keeps a prepaid wallet whole when bookings arrive together', async () => {
+    const shop = await aShop({ balanceMinor: 0 });
+    const { dropoff } = placesIn('lagos');
+    const quote = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: { dropoff, service: 'standard', package_size: 'small' },
+    });
+    expect(quote.status).toBe(201);
+    const fee = quote.body.data.total_minor;
+    await fund(shop.merchant.id, fee * 2);
+
+    const responses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        request('POST', '/v2/orders', { headers: shop.headers, payload: bookingBody() }),
+      ),
+    );
+    const accepted = responses.filter((response) => response.status === 201);
+    expect(accepted).toHaveLength(2);
+    for (const response of responses.filter((entry) => entry.status !== 201)) {
+      expect(response.status).toBe(422);
+      expect(response.body.error.code).toBe('insufficient_funds');
+    }
+
+    const after = await balance('merchant', shop.merchant.id, 'main');
+    expect(after.balance_minor).toBe(fee * 2);
+    expect(after.held_minor).toBe(fee * 2);
+    expect(after.held_minor).toBeLessThanOrEqual(after.balance_minor);
+    expect(after.balance_minor - after.held_minor).toBeGreaterThanOrEqual(0);
+    expect(after.held_minor).toBe(
+      accepted.reduce((sum, response) => sum + response.body.data.fee_minor, 0),
+    );
   });
 
   it('gives the first answer again for the same idempotency key', async () => {

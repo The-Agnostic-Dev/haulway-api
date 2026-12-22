@@ -21,7 +21,7 @@ export async function placeHold(
   await ensureWallet(db, key);
   const wallet = await one<WalletRow>(
     db,
-    `SELECT * FROM wallets WHERE owner_type = $1 AND owner_id = $2 AND kind = $3 AND currency = $4`,
+    `SELECT * FROM wallets WHERE owner_type = $1 AND owner_id = $2 AND kind = $3 AND currency = $4 FOR UPDATE`,
     [key.ownerType, key.ownerId, key.kind, key.currency],
   );
   const spendable = availableMinor(wallet!) + (input.creditMinor ?? 0);
