@@ -4,6 +4,7 @@ import { hmacHex, signTimestamped } from '../src/lib/crypto.js';
 import { newId } from '../src/lib/ids.js';
 import { many, pool } from '../src/lib/db.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
+import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { approveRefund, refundableMinor, requestRefund } from '../src/modules/refunds/service.js';
 import { request } from './helpers/app.js';
 import {
@@ -96,6 +97,36 @@ describe('payment webhooks', () => {
     });
     expect(response.status).toBe(200);
     expect((await balance('merchant', shop.merchant.id, 'main')).balance_minor).toBe(25_050);
+  });
+
+  it('credit a shop once when a card order is cancelled', async () => {
+    const shop = await aShop({ balanceMinor: 0 });
+    const order = await anOrder(shop, { paymentMethod: 'card' });
+    const { rows } = await pool.query<{
+      id: string;
+      provider_ref: string;
+      amount_minor: number;
+    }>('SELECT id, provider_ref, amount_minor FROM payments WHERE merchant_id = $1 LIMIT 1', [
+      shop.merchant.id,
+    ]);
+    const payment = rows[0]!;
+    const event = {
+      id: `evt_${payment.id}`,
+      event: 'charge.paid',
+      data: {
+        id: payment.provider_ref,
+        reference: payment.id,
+        status: 'paid',
+        amount: payment.amount_minor,
+        fees: 1_500,
+        currency: shop.merchant.currency,
+        gateway_response: null,
+      },
+    };
+    expect((await paylink(event)).status).toBe(200);
+    await cancelOrder(order.id, { type: 'merchant', id: shop.owner.id }, { reason: 'Changed mind' });
+    expect((await balance('merchant', shop.merchant.id, 'main')).balance_minor).toBe(order.fee_minor);
+    expect(await checkLedger(pool)).toEqual([]);
   });
 });
 

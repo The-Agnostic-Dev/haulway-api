@@ -49,6 +49,7 @@ export interface CreateOrderInput {
   codMinor: number;
   declaredValueMinor: number;
   paymentMethod?: PaymentMethod;
+  deferCheckout?: boolean;
   promoCode?: string;
   scheduledFor?: Date | null;
   merchantReference?: string | null;
@@ -141,6 +142,7 @@ export async function createOrderIn(
       orderId: order.id,
       amountMinor: order.fee_minor,
       currency: order.currency,
+      defer: input.deferCheckout,
     });
     return { order: waiting, checkoutUrl: payment.checkout_url };
   }

@@ -153,6 +153,7 @@ export async function anOrder(
       codMinor: 0,
       declaredValueMinor: 0,
       ...input,
+      ...(input.paymentMethod === 'card' ? { deferCheckout: true } : {}),
     },
     { type: 'merchant', id: shop.owner.id },
     shop.owner.id,
