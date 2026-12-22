@@ -2,6 +2,7 @@ import type pg from 'pg';
 import { many, one, tx, Where, type Db } from '../../lib/db.js';
 import { badRequest, conflict, forbidden, notFound } from '../../lib/errors.js';
 import { newId } from '../../lib/ids.js';
+import { logger } from '../../lib/logger.js';
 import type { Currency } from '../../lib/money.js';
 import { cursorCondition, cursorOrder, decodeCursor, toPage } from '../../lib/pagination.js';
 import { provider } from '../../providers/index.js';
@@ -39,7 +40,7 @@ export const SUPPORT_LIMIT_MINOR: Record<Currency, number> = {
   KES: 170_000,
 };
 
-const OPEN = ['requested', 'approved', 'completed'];
+const OPEN = ['requested', 'approved', 'processing', 'completed'];
 
 /** What a merchant paid for a delivery and has not been given back or promised yet. */
 export async function refundableMinor(db: Db, order: OrderRow): Promise<number> {
@@ -69,10 +70,14 @@ export async function requestRefund(input: {
   return tx(async (db) => {
     const order = await lockOrder(db, input.orderId);
     const refundable = await refundableMinor(db, order);
-    if (refundable === 0) throw conflict('nothing_to_refund', 'There is nothing left to refund');
     if (input.amountMinor > refundable) {
+      logger.warn(
+        { orderId: order.id, amountMinor: input.amountMinor, refundable },
+        'refund request exceeds the amount paid',
+      );
       throw badRequest('too_much', 'This is more than was paid', { refundable_minor: refundable });
     }
+    if (refundable === 0) throw conflict('nothing_to_refund', 'There is nothing left to refund');
     let paymentId: string | null = null;
     if (input.destination === 'source') {
       const payment = await one<{ id: string }>(
