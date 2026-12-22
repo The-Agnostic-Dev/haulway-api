@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { pool, many, tx } from '../src/lib/db.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { outstanding, remit } from '../src/modules/cod/service.js';
 import { tripPay } from '../src/modules/earnings/pay.js';
+import { earningsByDay } from '../src/modules/earnings/service.js';
 import * as trip from '../src/modules/riders/trip.js';
 import { anOrder, aRider, aShop, aStaff, balance, bringTo, reload } from './helpers/fixtures.js';
 
@@ -18,6 +19,58 @@ describe('a delivery', () => {
     });
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(tripPay(order));
     expect(await checkLedger(pool)).toEqual([]);
+  });
+
+  it('counts a trip finished after local midnight on the new day', async () => {
+    const shop = await aShop({ city: 'nairobi' });
+    const rider = await aRider({ city: 'nairobi' });
+    const beforeMidnight = await anOrder(shop);
+    const afterMidnight = await anOrder(shop);
+    await bringTo(beforeMidnight, rider.id, 'arrived_dropoff');
+    await bringTo(afterMidnight, rider.id, 'arrived_dropoff');
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2023-09-08T21:40:00Z'));
+      await trip.deliver(beforeMidnight.id, rider.id, {
+        kind: 'code',
+        code: beforeMidnight.delivery_code!,
+        codCollectedMinor: beforeMidnight.cod_minor || null,
+      });
+      vi.setSystemTime(new Date('2023-09-09T09:20:00Z'));
+      await trip.deliver(afterMidnight.id, rider.id, {
+        kind: 'code',
+        code: afterMidnight.delivery_code!,
+        codCollectedMinor: afterMidnight.cod_minor || null,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const earnings = await many<{ business_date: string; amount_minor: number }>(
+      pool,
+      `SELECT business_date, amount_minor FROM rider_earnings
+        WHERE order_id = ANY($1) AND kind = 'trip' ORDER BY business_date`,
+      [[beforeMidnight.id, afterMidnight.id]],
+    );
+    expect(earnings.map((row) => row.business_date)).toEqual(['2023-09-09', '2023-09-09']);
+
+    const total = earnings.reduce((sum, row) => sum + row.amount_minor, 0);
+    const days = await earningsByDay(
+      pool,
+      rider.id,
+      'nairobi',
+      3,
+      new Date('2023-09-09T09:20:00Z'),
+    );
+    expect(days.find((day) => day.day === '2023-09-09')).toMatchObject({
+      trips: 2,
+      total_minor: total,
+    });
+    expect(days.find((day) => day.day === '2023-09-08')).toMatchObject({
+      trips: 0,
+      total_minor: 0,
+    });
   });
 
   it('adds waiting time after ten free minutes', async () => {
