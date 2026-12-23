@@ -80,8 +80,15 @@ export async function merchantDashboard(
       GROUP BY z.name ORDER BY orders DESC, z.name LIMIT 5`,
     [merchantId, from],
   );
+  const everBooked = await one<{ booked: number }>(
+    db,
+    `SELECT count(*)::int AS booked FROM orders
+      WHERE merchant_id = $1 AND status NOT IN ('draft', 'quoted')`,
+    [merchantId],
+  );
   return {
     ...totals,
+    hasEverBooked: Boolean(everBooked?.booked),
     on_time_rate: totals.delivered ? totals.on_time / totals.delivered : null,
     days: Array.from({ length: days }, (_, i) => {
       const day = shiftDay(first, i);
