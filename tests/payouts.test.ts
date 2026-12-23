@@ -1,13 +1,57 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/lib/config.js';
 import { signTimestamped } from '../src/lib/crypto.js';
 import { many, pool } from '../src/lib/db.js';
 import { newId } from '../src/lib/ids.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
+import type { StaffRole } from '../src/http/actor.js';
 import { request } from './helpers/app.js';
-import { anOrder, aRider, aShop, balance, bringTo } from './helpers/fixtures.js';
+import { aStaff, anOrder, aRider, aShop, balance, bringTo } from './helpers/fixtures.js';
 
 const service = { 'x-service-token': config.SERVICE_TOKEN };
+const batchCsv = (id: string) => `payout_id,payee,amount\r\n${id},Ada Obi,1500.00\r\n`;
+
+function stubPayouts(batches: Record<string, string> | Record<string, string>[] | null) {
+  const rows = (batches ? (Array.isArray(batches) ? batches : [batches]) : [])
+    .slice()
+    .sort((a, b) => (b.business_date ?? '').localeCompare(a.business_date ?? ''));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname === '/batches') {
+        const currency = url.searchParams.get('currency');
+        const limit = Math.min(Number(url.searchParams.get('limit') ?? 30), 200);
+        const data = rows
+          .filter((row) => !currency || !row.currency || row.currency === currency)
+          .slice(0, limit);
+        return new Response(JSON.stringify({ data }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.pathname.startsWith('/batches/') && url.pathname.endsWith('/payouts.csv')) {
+        const id = decodeURIComponent(
+          url.pathname.slice('/batches/'.length, -'/payouts.csv'.length),
+        );
+        if (!rows.some((row) => row.id === id)) return new Response('not found', { status: 404 });
+        return new Response(batchCsv(id), {
+          status: 200,
+          headers: { 'content-type': 'text/csv' },
+        });
+      }
+      return new Response('not found', { status: 404 });
+    }),
+  );
+}
+
+async function staffHeaders(email: string) {
+  const role = email.split('@')[0] as StaffRole;
+  const staff = await aStaff(role);
+  return staff.headers;
+}
 
 async function earned() {
   const rider = await aRider();
@@ -111,5 +155,57 @@ describe('payouts', () => {
     );
     expect(after.every((l) => l.status === 'open')).toBe(true);
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+  });
+
+  describe('payout batch csv', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('downloads the batch csv for finance and admin', async () => {
+      stubPayouts({ id: 'bat_test', business_date: '2026-03-02' });
+      for (const email of ['finance@haulway.test', 'admin@haulway.test']) {
+        const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+          headers: await staffHeaders(email),
+        });
+        expect([email, response.status]).toEqual([email, 200]);
+        expect(response.headers['content-type']).toMatch(/^text\/csv/);
+        expect(response.headers['content-disposition']).toBe(
+          'attachment; filename="haulway-payouts-NGN-2026-03-02.csv"',
+        );
+        expect(response.body).toBe(batchCsv('bat_test'));
+      }
+    });
+
+    it('finds a batch older than the default page', async () => {
+      const batches = Array.from({ length: 45 }, (_, i) => ({
+        id: `bat_${45 - i}`,
+        business_date: new Date(Date.UTC(2026, 0, 45 - i)).toISOString().slice(0, 10),
+      }));
+      const older = batches[40]!;
+      stubPayouts(batches);
+      const response = await request(
+        'GET',
+        `/v2/ops/payouts/batch?currency=NGN&day=${older.business_date}`,
+        { headers: await staffHeaders('finance@haulway.test') },
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers['content-type']).toMatch(/^text\/csv/);
+      expect(response.body).toBe(batchCsv(older.id));
+    });
+
+    it('is not for ops', async () => {
+      stubPayouts({ id: 'bat_test', business_date: '2026-03-02' });
+      const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+        headers: await staffHeaders('ops@haulway.test'),
+      });
+      expect(response.status).toBe(403);
+    });
+
+    it('404s when the batch is missing', async () => {
+      stubPayouts(null);
+      const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+        headers: await staffHeaders('finance@haulway.test'),
+      });
+      expect(response.status).toBe(404);
+    });
   });
 });
