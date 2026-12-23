@@ -5,7 +5,7 @@ import { csv, data, paged } from '../../http/reply.js';
 import { config } from '../../lib/config.js';
 import { toCsv } from '../../lib/csv.js';
 import { pool } from '../../lib/db.js';
-import { conflict, upstream } from '../../lib/errors.js';
+import { conflict, notFound, upstream } from '../../lib/errors.js';
 import { fetchJson } from '../../lib/fetch-json.js';
 import { toMajorString } from '../../lib/money.js';
 import { pageQuery } from '../../lib/pagination.js';
@@ -14,6 +14,26 @@ import { audit } from '../audit/index.js';
 import { getPayout, listPayouts, payoutLines, presentPayout } from './service.js';
 
 const status = z.enum(['pending', 'processing', 'sent', 'paid', 'failed', 'reversed', 'held']);
+
+export interface PayoutBatch {
+  id: string;
+  business_date: string;
+  currency: string;
+}
+
+async function payoutsGet<T>(path: string) {
+  const response = await fetchJson<T>('payouts', `${config.PAYOUTS_URL}${path}`, {
+    method: 'GET',
+    timeoutMs: 10_000,
+    headers: { 'x-service-token': config.SERVICE_TOKEN },
+  });
+  if (!response.ok)
+    throw upstream(
+      'payouts',
+      (response.body as { detail?: string } | null)?.detail ?? `answered ${response.status}`,
+    );
+  return response;
+}
 
 async function callPayouts(path: string, body: unknown) {
   const response = await fetchJson<{ detail?: string }>('payouts', `${config.PAYOUTS_URL}${path}`, {
@@ -103,6 +123,28 @@ export async function payoutRoutes(app: FastifyInstance) {
       provider_ref: payout.provider_ref,
       lines: await payoutLines(pool, payout.id),
     });
+  });
+
+  app.get('/v2/ops/payouts/:currency/:day.csv', async (req, reply) => {
+    requireStaff(req, 'finance', 'admin');
+    const { currency, day } = parse(
+      z.object({
+        currency: z.enum(['NGN', 'GHS', 'KES']),
+        day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      }),
+      req.params,
+    );
+    const batches = await payoutsGet<PayoutBatch[]>(
+      `/batches?currency=${encodeURIComponent(currency)}&day=${encodeURIComponent(day)}`,
+    );
+    const batch = batches.body.find(
+      (row) => row.currency === currency && row.business_date === day,
+    );
+    if (!batch) throw notFound('That payout batch');
+    const file = await payoutsGet<string>(
+      `/batches/${encodeURIComponent(batch.id)}/payouts.csv`,
+    );
+    return csv(reply, `payouts-${currency}-${day}.csv`, file.text);
   });
 
   for (const action of ['hold', 'release', 'retry'] as const) {
