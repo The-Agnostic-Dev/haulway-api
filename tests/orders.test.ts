@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { pool } from '../src/lib/db.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
+import { createPromotion } from '../src/modules/promotions/service.js';
 import { request } from './helpers/app.js';
 import { anOrder, aRider, aShop, balance, bringTo, fund, placesIn, reload } from './helpers/fixtures.js';
 
@@ -219,6 +220,83 @@ describe('cancelling', () => {
       code: 'already_picked_up',
     });
     expect((await reload(order.id)).status).toBe('picked_up');
+  });
+
+  it('releases a first-delivery code for the corrected rebooking', async () => {
+    const shop = await aShop();
+    const promotion = await createPromotion(pool, {
+      code: `FIRST-CANCEL-${shop.merchant.id}`,
+      description: 'First delivery discount',
+      city: 'lagos',
+      percent_bps: 0,
+      amount_minor: 1_000,
+      max_discount_minor: null,
+      min_total_minor: 0,
+      max_redemptions: null,
+      per_merchant_limit: 1,
+      first_order_only: true,
+      starts_at: new Date(Date.now() - 1_000),
+      ends_at: null,
+    });
+
+    const first = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), promotion_code: promotion.code },
+    });
+    expect(first.status).toBe(201);
+    expect(first.body.data.discount_minor).toBe(1_000);
+
+    await cancelOrder(
+      first.body.data.id,
+      { type: 'merchant', id: null },
+      { reason: 'Wrong phone number' },
+    );
+    const cancelled = await reload(first.body.data.id);
+    expect(cancelled.status).toBe('cancelled');
+    expect(cancelled.cancellation_reason).toBe('Wrong phone number');
+    expect(cancelled.cancelled_at).toBeInstanceOf(Date);
+    const released = await pool.query(
+      'SELECT released_at FROM promotion_redemptions WHERE order_id = $1',
+      [first.body.data.id],
+    );
+    expect(released.rows).toHaveLength(1);
+    expect(released.rows[0].released_at).toBeInstanceOf(Date);
+
+    const quote = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: {
+        dropoff: placesIn('lagos').dropoff,
+        service: 'standard',
+        package_size: 'small',
+      },
+    });
+    expect(quote.status).toBe(201);
+    const replacement = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: {
+        ...bookingBody(),
+        recipient: { name: 'Ada Obi', phone: '0803 765 4321' },
+        quote_id: quote.body.data.id,
+        promotion_code: promotion.code,
+      },
+    });
+    expect(replacement.status).toBe(201);
+    expect(replacement.body.data.recipient.phone).toBe('+2348037654321');
+    expect(replacement.body.data.discount_minor).toBe(1_000);
+
+    const rider = await aRider();
+    await bringTo(await reload(replacement.body.data.id), rider.id, 'delivered');
+
+    const another = await createPromotion(pool, {
+      ...promotion,
+      code: `FIRST-USED-${shop.merchant.id}`,
+    });
+    const refused = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), promotion_code: another.code },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body.error.code).toBe('promo_first_order_only');
   });
 });
 
