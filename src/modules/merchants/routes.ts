@@ -43,6 +43,7 @@ const patchBody = z.object({
       return_policy: z.enum(['return', 'hold_at_hub']),
       sms_recipient: z.boolean(),
       default_package_size: z.enum(['small', 'medium', 'large']),
+      payout_schedule: z.enum(['daily', 'weekly']),
     })
     .partial()
     .optional(),
