@@ -123,7 +123,7 @@ export async function etaFor(db: Db, order: OrderRow, now = new Date()): Promise
   }
   if (!order.promised_at) return null;
   const minutes = Math.max(1, Math.round((order.promised_at.getTime() - now.getTime()) / 60_000));
-  return { at: addMinutes(now, minutes), minutes, basis: 'promise' };
+  return { at: order.promised_at, minutes, basis: 'promise' };
 }
 
 const PUBLIC_STEPS: Partial<Record<OrderStatus, string>> = {

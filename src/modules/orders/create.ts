@@ -212,6 +212,8 @@ async function insertOrder(
   },
 ): Promise<OrderRow> {
   const { input, quote, merchant, phone, customerId, method, createdBy } = args;
+  const promisedAt =
+    input.scheduledFor ?? addMinutes(new Date(), estimatedMinutes(quote.distance_m));
   const store = await one<LatLng>(db, 'SELECT lat, lng FROM stores WHERE id = $1', [
     quote.store_id,
   ]);
@@ -261,7 +263,7 @@ async function insertOrder(
           dropoffZone?.id ?? null,
           newDeliveryCode(),
           input.scheduledFor ?? null,
-          addMinutes(input.scheduledFor ?? new Date(), estimatedMinutes(quote.distance_m)),
+          promisedAt,
           createdBy,
         ],
       ))!;
