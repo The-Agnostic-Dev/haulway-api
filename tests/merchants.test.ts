@@ -39,9 +39,17 @@ it('accepts weekly and persists it on the merchant settings', async () => {
 });
 
 it('rejects a payout_schedule other than daily or weekly', async () => {
-  const { status } = await request('PATCH', '/v2/merchant', {
+  const { status, body } = await request('PATCH', '/v2/merchant', {
     headers,
     payload: { settings: { payout_schedule: 'monthly' } },
   });
-  expect(status).toBe(400);
+  expect(status).toBe(422);
+  expect(body.error.code).toBe('validation_failed');
+
+  const stored = await one<{ settings: { payout_schedule?: string } }>(
+    pool,
+    'SELECT settings FROM merchants WHERE id = $1',
+    [merchantId],
+  );
+  expect(stored!.settings.payout_schedule).toBe('weekly');
 });
