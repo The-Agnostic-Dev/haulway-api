@@ -112,7 +112,7 @@ export async function payoutRoutes(app: FastifyInstance) {
       req.query,
     );
     const list = await callPayoutsGet<{ data?: { id?: string; business_date?: string }[] }>(
-      `/batches?currency=${encodeURIComponent(query.currency)}`,
+      `/batches?currency=${encodeURIComponent(query.currency)}&limit=200`,
     );
     const batch = list.body?.data?.find((row) => row.business_date === query.day);
     if (!batch?.id) throw notFound('That batch');
