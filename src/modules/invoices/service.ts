@@ -56,7 +56,7 @@ const chargesInPeriod = (db: Db, merchantId: string, from: Date, to: Date) =>
     `SELECT j.id AS journal_id, j.kind, j.description, j.order_id, (-e.amount_minor)::bigint AS amount_minor
        FROM ledger_entries e JOIN ledger_journals j ON j.id = e.journal_id JOIN wallets w ON w.id = e.wallet_id
       WHERE w.owner_type = 'merchant' AND w.owner_id = $1 AND w.kind = 'main'
-        AND j.kind IN ('delivery_fee', 'waiting_fee')
+        AND j.kind IN ('delivery_fee', 'waiting_fee', 'delivery_fee_refund')
         AND e.created_at >= $2 AND e.created_at < $3 ORDER BY e.id`,
     [merchantId, from, to],
   );
@@ -83,12 +83,6 @@ export async function issueInvoice(
     throw badRequest('invalid_period', 'The period ends before it starts');
   return tx(async (db) => {
     const merchant = await getMerchant(db, merchantId, true);
-    const existing = await one<InvoiceRow>(
-      db,
-      'SELECT * FROM invoices WHERE merchant_id = $1 AND period_start = $2 AND period_end = $3',
-      [merchantId, period.start, period.end],
-    );
-    if (existing) return existing;
     const charges = await chargesInPeriod(
       db,
       merchantId,
@@ -96,6 +90,29 @@ export async function issueInvoice(
       startOfBusinessDay(shiftDay(period.end, 1), merchant.city),
     );
     const total = charges.reduce((sum, c) => sum + c.amount_minor, 0);
+    const existing = await one<InvoiceRow>(
+      db,
+      'SELECT * FROM invoices WHERE merchant_id = $1 AND period_start = $2 AND period_end = $3',
+      [merchantId, period.start, period.end],
+    );
+    if (existing) {
+      if (existing.status === 'void' || existing.status === 'paid') return existing;
+      const { netMinor, vatMinor } =
+        total === 0 ? { netMinor: 0, vatMinor: 0 } : splitVat(total, merchant.city);
+      await db.query('DELETE FROM invoice_lines WHERE invoice_id = $1', [existing.id]);
+      for (const charge of charges) {
+        await db.query(
+          `INSERT INTO invoice_lines (invoice_id, order_id, description, quantity, unit_minor, amount_minor)
+           VALUES ($1, $2, $3, 1, $4, $4)`,
+          [existing.id, charge.order_id, charge.description, charge.amount_minor],
+        );
+      }
+      return (await one<InvoiceRow>(
+        db,
+        `UPDATE invoices SET subtotal_minor = $2, vat_minor = $3, total_minor = $4 WHERE id = $1 RETURNING *`,
+        [existing.id, netMinor, vatMinor, total],
+      ))!;
+    }
     if (total <= 0) return null;
     const { netMinor, vatMinor } = splitVat(total, merchant.city);
     const today = businessDate(new Date(), merchant.city);
