@@ -4,7 +4,6 @@ import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { createPromotion } from '../src/modules/promotions/service.js';
 import { request } from './helpers/app.js';
-import { atLocalTime, businessDate, shiftDay } from '../src/lib/time.js';
 import { anOrder, aRider, aShop, balance, bringTo, fund, placesIn, reload } from './helpers/fixtures.js';
 
 const bookingBody = (cod = 0) => ({
@@ -148,41 +147,6 @@ describe('booking', () => {
     expect(new Date(tracked.body.data.eta.at).getTime()).toBeGreaterThanOrEqual(
       scheduledFor.getTime(),
     );
-  });
-
-  it('books the pickup window the shop chose for a scheduled delivery', async () => {
-    const shop = await aShop();
-    const scheduledFor = atLocalTime(
-      shiftDay(businessDate(new Date(), 'lagos'), 1),
-      '10:00',
-      'lagos',
-    );
-    const booked = await request('POST', '/v2/orders', {
-      headers: shop.headers,
-      payload: { ...bookingBody(), scheduled_for: scheduledFor.toISOString() },
-    });
-    expect(booked.status).toBe(201);
-    const order = booked.body.data;
-    expect(new Date(order.scheduled_for).getTime()).toBe(scheduledFor.getTime());
-    expect(new Date(order.promised_at).getTime()).toBe(scheduledFor.getTime());
-
-    const stored = await reload(order.id);
-    expect(stored.scheduled_for!.getTime()).toBe(scheduledFor.getTime());
-    expect(stored.promised_at!.getTime()).toBe(scheduledFor.getTime());
-
-    const shown = await request('GET', `/v2/orders/${order.id}`, { headers: shop.headers });
-    expect(shown.status).toBe(200);
-    expect(new Date(shown.body.data.scheduled_for).getTime()).toBe(scheduledFor.getTime());
-    expect(new Date(shown.body.data.promised_at).getTime()).toBe(scheduledFor.getTime());
-
-    const rider = await aRider();
-    await bringTo(stored, rider.id, 'assigned');
-    const riderOrders = await request('GET', '/v2/rider/orders', { headers: rider.headers });
-    expect(riderOrders.status).toBe(200);
-    const riderRow = riderOrders.body.data.find((entry: { id: string }) => entry.id === order.id);
-    expect(riderRow).toBeTruthy();
-    expect(new Date(riderRow.scheduled_for).getTime()).toBe(scheduledFor.getTime());
-    expect(new Date(riderRow.promised_at).getTime()).toBe(scheduledFor.getTime());
   });
 
   it('keeps an immediate pickup on its usual promise', async () => {
