@@ -7,13 +7,7 @@ import { anOrder, aRider, aShop, bringTo, reload } from './helpers/fixtures.js';
 const offersOf = (orderId: string) =>
   many<OfferRow>(
     pool,
-    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, score DESC',
-    [orderId],
-  );
-const offersInOrder = (orderId: string) =>
-  many<OfferRow>(
-    pool,
-    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, ctid',
+    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, score DESC, rider_id',
     [orderId],
   );
 const jobsOf = (orderId: string) =>
@@ -96,7 +90,7 @@ describe('dispatch', () => {
     const order = await anOrder(shop);
     await startDispatch(order.id);
     await runRound({ orderId: order.id, round: 1, startRound: 1 });
-    expect((await offersInOrder(order.id)).map((o) => o.rider_id)).toEqual([
+    expect((await offersOf(order.id)).map((o) => o.rider_id)).toEqual([
       farBike.id,
       nearVan.id,
     ]);
@@ -112,7 +106,7 @@ describe('dispatch', () => {
     const order = await anOrder(shop);
     await startDispatch(order.id);
     await runRound({ orderId: order.id, round: 1, startRound: 1 });
-    expect((await offersInOrder(order.id)).map((o) => o.rider_id)).toEqual([free.id, busy.id]);
+    expect((await offersOf(order.id)).map((o) => o.rider_id)).toEqual([free.id, busy.id]);
   });
 
   it('does not ask riders who carry too much cash or cannot carry the parcel', async () => {
