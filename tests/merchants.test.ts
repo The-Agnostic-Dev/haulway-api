@@ -1,14 +1,15 @@
 import { beforeAll, expect, it } from 'vitest';
+import { one, pool } from '../src/lib/db.js';
 import { request } from './helpers/app.js';
+import { aShop } from './helpers/fixtures.js';
 
 let headers: Record<string, string>;
+let merchantId: string;
 
 beforeAll(async () => {
-  const { status, body } = await request('POST', '/v2/auth/sign-in', {
-    payload: { email: 'bukky@haulway.test', password: 'haulway-demo' },
-  });
-  expect(status).toBe(200);
-  headers = { authorization: `Bearer ${body.data.token}` };
+  const shop = await aShop();
+  headers = shop.headers;
+  merchantId = shop.merchant.id;
 });
 
 it('returns payout_schedule daily by default', async () => {
@@ -28,6 +29,13 @@ it('accepts weekly and persists it on the merchant settings', async () => {
   const reread = await request('GET', '/v2/merchant', { headers });
   expect(reread.status).toBe(200);
   expect(reread.body.data.settings.payout_schedule).toBe('weekly');
+
+  const stored = await one<{ settings: { payout_schedule?: string } }>(
+    pool,
+    'SELECT settings FROM merchants WHERE id = $1',
+    [merchantId],
+  );
+  expect(stored!.settings.payout_schedule).toBe('weekly');
 });
 
 it('rejects a payout_schedule other than daily or weekly', async () => {
