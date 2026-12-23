@@ -18,6 +18,7 @@ export interface MerchantSettings {
   return_policy?: 'return' | 'hold_at_hub';
   sms_recipient?: boolean;
   default_package_size?: 'small' | 'medium' | 'large';
+  payout_schedule?: 'daily' | 'weekly';
 }
 
 export interface MerchantRow {
@@ -44,6 +45,7 @@ const DEFAULT_SETTINGS: Omit<Required<MerchantSettings>, 'low_balance_minor'> = 
   return_policy: 'return',
   sms_recipient: true,
   default_package_size: 'small',
+  payout_schedule: 'daily',
 };
 
 export const settingsOf = (
