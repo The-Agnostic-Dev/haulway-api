@@ -52,6 +52,25 @@ export async function webhookRoutes(app: FastifyInstance) {
 
   app.post('/v2/webhooks', async (req, reply) => {
     const actor = requireMerchant(req, scope);
+    const raw = req.body as Record<string, unknown> | null;
+    if (raw && typeof raw === 'object' && 'id' in raw) {
+      const body = parse(
+        z.object({
+          id: z.string().min(1),
+          events: events.optional(),
+          is_active: z.boolean().optional(),
+        }),
+        raw,
+      );
+      return data(
+        present(
+          await updateEndpoint(pool, actor.merchantId, body.id, {
+            events: body.events,
+            is_active: body.is_active,
+          }),
+        ),
+      );
+    }
     const body = parse(
       z.object({ url: z.string().trim().max(500), events: events.default(['*']) }),
       req.body,
