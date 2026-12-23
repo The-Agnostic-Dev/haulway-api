@@ -7,7 +7,7 @@ import { anOrder, aRider, aShop, bringTo, reload } from './helpers/fixtures.js';
 const offersOf = (orderId: string) =>
   many<OfferRow>(
     pool,
-    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, score DESC, rider_id',
+    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, ctid',
     [orderId],
   );
 const jobsOf = (orderId: string) =>
