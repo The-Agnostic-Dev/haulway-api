@@ -6,7 +6,7 @@ type PerCurrency = Record<Currency, number>;
 export const WAITING_PER_MINUTE: PerCurrency = { NGN: 3_000, GHS: 40, KES: 500 };
 
 /** Cash one rider may carry before we stop offering cash deliveries. */
-export const RIDER_CASH_LIMIT: PerCurrency = { NGN: 15_000_000, GHS: 1_800, KES: 2_500_000 };
+export const RIDER_CASH_LIMIT: PerCurrency = { NGN: 15_000_000, GHS: 180_000, KES: 2_500_000 };
 
 /** From this declared value on, only the recipient's code counts as proof. */
 export const CODE_NEEDED_FROM: PerCurrency = { NGN: 5_000_000, GHS: 60_000, KES: 850_000 };
