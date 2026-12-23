@@ -2,6 +2,7 @@ import type { ActorRef } from '../../http/actor.js';
 import { one, tx, updateSet } from '../../lib/db.js';
 import { badRequest, conflict } from '../../lib/errors.js';
 import { normalisePhone } from '../../lib/phone.js';
+import { checkAvailability } from '../calendar/service.js';
 import { scheduleDispatch } from '../dispatch/schedule.js';
 import { recordEvent, transition } from './machine.js';
 import { lockOrder } from './repository.js';
@@ -13,6 +14,8 @@ export interface OrderPatch {
   dropoff_note?: string | null;
   package_note?: string | null;
   merchant_reference?: string | null;
+  scheduled_for?: Date;
+  promised_at?: Date;
 }
 
 const BEFORE_PICKUP = [
@@ -43,6 +46,41 @@ export async function updateOrder(
       if (!phone) throw badRequest('invalid_phone', 'Enter a mobile number in your city');
       next.recipient_phone = phone;
     }
+    if (next.scheduled_for) {
+      const at = next.scheduled_for;
+      if (order.service !== 'scheduled') {
+        throw conflict('not_scheduled', 'Only scheduled deliveries can change their time');
+      }
+      if (order.status !== 'confirmed') {
+        throw conflict('too_late', 'The rider search has already started');
+      }
+      if (at.getTime() <= Date.now()) {
+        throw conflict('slot_unavailable', 'Choose a time in the future');
+      }
+      let availability: any;
+      try {
+        availability = await checkAvailability(db, order.city, 'scheduled', at);
+      } catch (error) {
+        throw conflict(
+          'slot_unavailable',
+          error instanceof Error ? error.message : 'That time slot is not available',
+        );
+      }
+      if (
+        availability === false ||
+        (typeof availability === 'string' && availability.length > 0) ||
+        (availability &&
+          typeof availability === 'object' &&
+          (availability.available === false || availability.ok === false))
+      ) {
+        throw conflict('slot_unavailable', 'That time slot is not available');
+      }
+      if (order.scheduled_for && order.promised_at) {
+        next.promised_at = new Date(
+          at.getTime() + (order.promised_at.getTime() - order.scheduled_for.getTime()),
+        );
+      }
+    }
     const set = updateSet({ ...next });
     if (set.empty) return order;
     const updated = await one<OrderRow>(
@@ -55,6 +93,14 @@ export async function updateOrder(
     );
     if (changed.length)
       await recordEvent(db, id, { type: 'details_changed', actor, data: { changed } });
+    if (next.scheduled_for) {
+      await db.query(
+        `UPDATE jobs SET status = 'cancelled'
+          WHERE kind = 'dispatch.start' AND status = 'ready' AND payload->>'orderId' = $1`,
+        [id],
+      );
+      await scheduleDispatch(db, updated!);
+    }
     return updated!;
   });
 }

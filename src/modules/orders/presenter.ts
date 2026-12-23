@@ -23,6 +23,7 @@ export const presentOrder = (o: OrderRow) => ({
   },
   currency: o.currency,
   fee_minor: o.fee_minor,
+  quote_id: o.quote_id,
   waiting_minor: o.waiting_minor,
   cod_minor: o.cod_minor,
   payment_method: o.payment_method,
