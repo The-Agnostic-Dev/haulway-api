@@ -2,6 +2,7 @@ import type { ActorRef } from '../../http/actor.js';
 import { one, tx, updateSet } from '../../lib/db.js';
 import { badRequest, conflict } from '../../lib/errors.js';
 import { normalisePhone } from '../../lib/phone.js';
+import { checkAvailability } from '../calendar/service.js';
 import { scheduleDispatch } from '../dispatch/schedule.js';
 import { recordEvent, transition } from './machine.js';
 import { lockOrder } from './repository.js';
@@ -13,6 +14,7 @@ export interface OrderPatch {
   dropoff_note?: string | null;
   package_note?: string | null;
   merchant_reference?: string | null;
+  scheduled_for?: Date;
 }
 
 const BEFORE_PICKUP = [
@@ -37,13 +39,39 @@ export async function updateOrder(
     if (!BEFORE_PICKUP.includes(order.status)) {
       throw conflict('too_late', 'The parcel is already on its way');
     }
-    const next = { ...patch };
+    const { scheduled_for: scheduledFor, ...rest } = patch;
+    const next: Record<string, unknown> = { ...rest };
+    let reschedule = false;
+    if (scheduledFor !== undefined) {
+      if (order.service !== 'scheduled') {
+        throw conflict('not_scheduled', 'Only a scheduled delivery can be moved to another time');
+      }
+      if (order.status !== 'confirmed') {
+        throw conflict('search_started', 'A rider is already being looked for');
+      }
+      const slot = (await checkAvailability(db, order.city, 'scheduled', scheduledFor)) as any;
+      const available = slot?.available ?? slot?.ok ?? slot?.open;
+      if (available === false) {
+        throw conflict(
+          slot.code ?? 'slot_unavailable',
+          slot.message ?? 'That time is not available',
+          { reason: slot.reason, next_day: slot.next_day },
+        );
+      }
+      const travelMs =
+        order.promised_at && order.scheduled_for
+          ? order.promised_at.getTime() - order.scheduled_for.getTime()
+          : 30 * 60 * 1000;
+      next.scheduled_for = scheduledFor;
+      next.promised_at = new Date(scheduledFor.getTime() + travelMs);
+      reschedule = true;
+    }
     if (next.recipient_phone) {
-      const phone = normalisePhone(next.recipient_phone, order.city);
+      const phone = normalisePhone(next.recipient_phone as string, order.city);
       if (!phone) throw badRequest('invalid_phone', 'Enter a mobile number in your city');
       next.recipient_phone = phone;
     }
-    const set = updateSet({ ...next });
+    const set = updateSet(next);
     if (set.empty) return order;
     const updated = await one<OrderRow>(
       db,
@@ -55,6 +83,7 @@ export async function updateOrder(
     );
     if (changed.length)
       await recordEvent(db, id, { type: 'details_changed', actor, data: { changed } });
+    if (reschedule) await scheduleDispatch(db, updated!);
     return updated!;
   });
 }

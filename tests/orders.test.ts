@@ -3,6 +3,7 @@ import { pool } from '../src/lib/db.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
 import { createPromotion } from '../src/modules/promotions/service.js';
+import { SCHEDULED_LEAD_MINUTES } from '../src/modules/dispatch/schedule.js';
 import { request } from './helpers/app.js';
 import { anOrder, aRider, aShop, balance, bringTo, fund, placesIn, reload } from './helpers/fixtures.js';
 
@@ -146,6 +147,51 @@ describe('booking', () => {
     expect(tracked.status).toBe(200);
     expect(new Date(tracked.body.data.eta.at).getTime()).toBeGreaterThanOrEqual(
       scheduledFor.getTime(),
+    );
+  });
+
+  it('moves a scheduled pickup to a later slot without changing the price or tracking link', async () => {
+    const shop = await aShop();
+    const scheduledFor = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    scheduledFor.setUTCHours(14, 0, 0, 0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: {
+        ...bookingBody(),
+        service: 'scheduled',
+        scheduled_for: scheduledFor.toISOString(),
+      },
+    });
+    expect(booked.status).toBe(201);
+    const order = booked.body.data;
+
+    const movedTo = new Date(scheduledFor.getTime() + 60 * 60 * 1000);
+    const patched = await request('PATCH', `/v2/orders/${order.id}`, {
+      headers: shop.headers,
+      payload: { scheduled_for: movedTo.toISOString() },
+    });
+    expect(patched.status).toBe(200);
+    expect(new Date(patched.body.data.scheduled_for).getTime()).toBe(movedTo.getTime());
+    expect(patched.body.data.fee_minor).toBe(order.fee_minor);
+    expect(patched.body.data.quote_id).toBe(order.quote_id);
+    expect(patched.body.data.code).toBe(order.code);
+
+    const tracked = await request('GET', `/v2/track/${order.code}`);
+    expect(tracked.status).toBe(200);
+
+    const stored = await reload(order.id);
+    expect(stored.scheduled_for!.getTime()).toBe(movedTo.getTime());
+    expect(stored.promised_at!.getTime()).toBeGreaterThanOrEqual(movedTo.getTime());
+    expect(stored.fee_minor).toBe(order.fee_minor);
+    expect(stored.quote_id).toBe(order.quote_id);
+
+    const { rows } = await pool.query(
+      `SELECT run_at FROM jobs WHERE order_id = $1 AND kind = 'dispatch.start' AND status = 'ready'`,
+      [order.id],
+    );
+    expect(rows).toHaveLength(1);
+    expect(new Date(rows[0].run_at).getTime()).toBe(
+      movedTo.getTime() - SCHEDULED_LEAD_MINUTES * 60 * 1000,
     );
   });
 
