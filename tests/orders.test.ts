@@ -189,7 +189,7 @@ describe('rescheduling', () => {
 
     const beforeJobs = await pool.query(
       `SELECT id, status, run_at FROM jobs
-        WHERE type = 'dispatch.start' AND payload->>'orderId' = $1`,
+        WHERE kind = 'dispatch.start' AND payload->>'orderId' = $1`,
       [order.id],
     );
     expect(beforeJobs.rows).toHaveLength(1);
@@ -217,7 +217,7 @@ describe('rescheduling', () => {
 
     const afterJobs = await pool.query(
       `SELECT id, status, run_at FROM jobs
-        WHERE type = 'dispatch.start' AND payload->>'orderId' = $1
+        WHERE kind = 'dispatch.start' AND payload->>'orderId' = $1
         ORDER BY created_at`,
       [order.id],
     );

@@ -96,7 +96,7 @@ export async function updateOrder(
     if (next.scheduled_for) {
       await db.query(
         `UPDATE jobs SET status = 'cancelled'
-          WHERE type = 'dispatch.start' AND status = 'ready' AND payload->>'orderId' = $1`,
+          WHERE kind = 'dispatch.start' AND status = 'ready' AND payload->>'orderId' = $1`,
         [id],
       );
       await scheduleDispatch(db, updated!);
