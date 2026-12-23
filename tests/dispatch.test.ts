@@ -159,7 +159,7 @@ describe('dispatch', () => {
     expect((await reload(order.id)).status).toBe('assigned');
     const events = await many(
       pool,
-      `SELECT 1 FROM order_events WHERE order_id = $1 AND event = 'no_rider_found'`,
+      `SELECT 1 FROM order_events WHERE order_id = $1 AND type = 'no_rider_found'`,
       [order.id],
     );
     expect(events).toHaveLength(0);
