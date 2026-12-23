@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { config } from '../src/lib/config.js';
 import { one, pool } from '../src/lib/db.js';
 import { claimJobs, enqueue, failJob } from '../src/modules/jobs/queue.js';
 import { onJob } from '../src/modules/jobs/registry.js';
 import { drainJobs, Worker } from '../src/modules/jobs/runner.js';
 
 const seen: string[] = [];
+let resolveLive: (() => void) | undefined;
 onJob<{ name: string }>('test.note', async ({ name }) => {
   seen.push(name);
+  if (name === 'live') resolveLive?.();
 });
 onJob('test.broken', async () => {
   throw new Error('nope');
 });
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('the queue', () => {
   it('runs a job once when it is added twice with the same key', async () => {
@@ -50,11 +50,13 @@ describe('the queue', () => {
 describe('the worker', () => {
   it('picks up new jobs', async () => {
     const worker = new Worker();
+    const live = new Promise<void>((resolve) => {
+      resolveLive = resolve;
+    });
     worker.start();
     try {
-      await sleep(100);
       await enqueue(pool, 'test.note', { name: 'live' });
-      await sleep(config.WORKER_POLL_MS + 200);
+      await live;
       expect(seen).toContain('live');
     } finally {
       await worker.stop();
