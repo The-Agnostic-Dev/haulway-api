@@ -4,7 +4,7 @@ import { requireMerchant } from '../../http/actor.js';
 import { data, paged } from '../../http/reply.js';
 import { many, pool } from '../../lib/db.js';
 import { pageQuery } from '../../lib/pagination.js';
-import { idParam, parse, trimmed } from '../../lib/validate.js';
+import { boolQuery, idParam, parse, trimmed } from '../../lib/validate.js';
 import { email } from '../auth/schema.js';
 import {
   getCustomer,
@@ -23,6 +23,7 @@ const present = (c: CustomerRow) => ({
   orders_count: c.orders_count,
   last_order_at: c.last_order_at,
   blocked: c.blocked_at !== null,
+  blocked_at: c.blocked_at,
   created_at: c.created_at,
 });
 
@@ -39,7 +40,10 @@ const presentAddress = (a: AddressRow) => ({
 export async function customerRoutes(app: FastifyInstance) {
   app.get('/v2/customers', async (req) => {
     const actor = requireMerchant(req, { scope: 'orders:read' });
-    const query = parse(pageQuery.extend({ q: z.string().trim().max(80).optional() }), req.query);
+    const query = parse(
+      pageQuery.extend({ q: z.string().trim().max(80).optional(), blocked: boolQuery.optional() }),
+      req.query,
+    );
     return paged(await listCustomers(pool, actor.merchantId, query), present);
   });
 
