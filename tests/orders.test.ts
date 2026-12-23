@@ -171,6 +171,73 @@ describe('booking', () => {
   });
 });
 
+describe('rescheduling', () => {
+  it('moves a scheduled pickup without changing its price, quote or tracking code', async () => {
+    const shop = await aShop();
+    const firstSlot = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    firstSlot.setUTCHours(10, 0, 0, 0);
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: {
+        ...bookingBody(),
+        service: 'scheduled',
+        scheduled_for: firstSlot.toISOString(),
+      },
+    });
+    expect(booked.status).toBe(201);
+    const order = booked.body.data;
+
+    const beforeJobs = await pool.query(
+      `SELECT id, status, run_at FROM jobs
+        WHERE type = 'dispatch.start' AND payload->>'orderId' = $1`,
+      [order.id],
+    );
+    expect(beforeJobs.rows).toHaveLength(1);
+    const oldJob = beforeJobs.rows[0];
+    expect(oldJob.status).toBe('ready');
+    const leadMs = firstSlot.getTime() - new Date(oldJob.run_at).getTime();
+
+    const nextSlot = new Date(firstSlot.getTime() + 24 * 60 * 60 * 1000);
+    nextSlot.setUTCHours(15, 0, 0, 0);
+    const patched = await request('PATCH', `/v2/orders/${order.id}`, {
+      headers: shop.headers,
+      payload: { scheduled_for: nextSlot.toISOString() },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body.data).toMatchObject({
+      id: order.id,
+      code: order.code,
+      fee_minor: order.fee_minor,
+      quote_id: order.quote_id,
+    });
+    expect(new Date(patched.body.data.scheduled_for).getTime()).toBe(nextSlot.getTime());
+
+    const stored = await reload(order.id);
+    expect(stored.promised_at!.getTime()).toBeGreaterThanOrEqual(nextSlot.getTime());
+
+    const afterJobs = await pool.query(
+      `SELECT id, status, run_at FROM jobs
+        WHERE type = 'dispatch.start' AND payload->>'orderId' = $1
+        ORDER BY created_at`,
+      [order.id],
+    );
+    expect(afterJobs.rows).toHaveLength(2);
+    const cancelled = afterJobs.rows.find((row) => row.id === oldJob.id);
+    expect(cancelled.status).toBe('cancelled');
+    const fresh = afterJobs.rows.find((row) => row.id !== oldJob.id);
+    expect(fresh.status).toBe('ready');
+    expect(new Date(fresh.run_at).getTime()).toBe(nextSlot.getTime() - leadMs);
+
+    const past = await request('PATCH', `/v2/orders/${order.id}`, {
+      headers: shop.headers,
+      payload: { scheduled_for: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+    });
+    expect(past.status).toBe(409);
+    expect(past.body.error.code).toBe('slot_unavailable');
+    expect((await reload(order.id)).scheduled_for!.getTime()).toBe(nextSlot.getTime());
+  });
+});
+
 describe('cancelling', () => {
   it('is free while nobody is on the way', async () => {
     const shop = await aShop();

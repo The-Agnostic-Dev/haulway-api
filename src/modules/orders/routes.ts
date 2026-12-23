@@ -54,6 +54,7 @@ const patchBody = z.object({
   dropoff_note: trimmed(300).nullable().optional(),
   package_note: trimmed(300).nullable().optional(),
   merchant_reference: trimmed(80).nullable().optional(),
+  scheduled_for: z.coerce.date().optional(),
 });
 
 export const listParams = pageQuery.extend({
