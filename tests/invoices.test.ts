@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { CitySlug } from '../src/lib/cities.js';
 import { many, one, pool, tx } from '../src/lib/db.js';
-import { issueInvoice, recordInvoicePayment } from '../src/modules/invoices/service.js';
+import { chaseInvoices, issueInvoice, recordInvoicePayment } from '../src/modules/invoices/service.js';
 import { postJournal } from '../src/modules/ledger/journal.js';
 import { merchantMain, platform } from '../src/modules/ledger/wallets.js';
 import { businessDate, shiftDay, startOfBusinessDay } from '../src/lib/time.js';
@@ -212,6 +212,9 @@ it('recalculates a paid invoice when a delivery is refunded afterwards', async (
   expect(corrected!.total_minor).toBe(issued!.total_minor - 50_000);
   expect(corrected!.paid_minor).toBe(issued!.total_minor);
   expect(corrected!.total_minor).toBe(await ledgerNet(shop.merchant.id, city, period));
+  expect(corrected!.status).toBe('paid');
+  expect(corrected!.paid_at).not.toBeNull();
+  expect(corrected!.paid_at).toEqual(paid.paid_at);
 
   const lines = await many<{ description: string; amount_minor: number }>(
     pool,
@@ -221,4 +224,92 @@ it('recalculates a paid invoice when a delivery is refunded afterwards', async (
   const refundLine = lines.find((line) => /refund/i.test(line.description));
   expect(refundLine).toBeDefined();
   expect(refundLine!.amount_minor).toBe(-50_000);
+});
+
+it('settles a part-paid invoice when a refund clears the remaining balance', async () => {
+  const shop = await aShop({ balanceMinor: 5_000_000 });
+  await pool.query("UPDATE merchants SET billing_mode = 'invoice' WHERE id = $1", [
+    shop.merchant.id,
+  ]);
+  const rider = await aRider({
+    city: shop.merchant.city,
+    at: placesIn(shop.merchant.city).store,
+  });
+  const order = await anOrder(shop);
+  const delivered = await bringTo(order, rider.id, 'delivered');
+
+  const city = shop.merchant.city;
+  const period = { start: '2026-04-08', end: '2026-04-08' };
+  await moveOrderJournal(delivered.id, 'delivery_fee', startOfBusinessDay(period.start, city));
+
+  const issued = await issueInvoice(shop.merchant.id, period);
+  expect(issued).not.toBeNull();
+  expect(issued!.total_minor).toBeGreaterThan(1);
+  expect(issued!.total_minor).toBe(await ledgerNet(shop.merchant.id, city, period));
+
+  const part = Math.floor(issued!.total_minor / 2);
+  expect(part).toBeGreaterThan(0);
+  expect(part).toBeLessThan(issued!.total_minor);
+  const paid = await recordInvoicePayment(issued!.id, {
+    amountMinor: part,
+    reference: `test-part-paid:${delivered.id}`,
+    by: shop.owner.id,
+  });
+  expect(paid.status).toBe('part_paid');
+  expect(paid.paid_minor).toBe(part);
+
+  const refundAmount = issued!.total_minor - part;
+  const refund = await tx((db) =>
+    postJournal(db, {
+      kind: 'delivery_fee_refund',
+      reference: `test-part-paid-refund:${delivered.id}`,
+      description: `Refund for late delivery ${delivered.id}`,
+      orderId: delivered.id,
+      movements: [
+        {
+          wallet: merchantMain(shop.merchant.id, shop.merchant.currency),
+          amountMinor: refundAmount,
+        },
+        { wallet: platform('provider', shop.merchant.currency), amountMinor: -refundAmount },
+      ],
+    }),
+  );
+  await moveJournal(refund.id, startOfBusinessDay(period.start, city));
+
+  const corrected = await issueInvoice(shop.merchant.id, period);
+  expect(corrected).not.toBeNull();
+  expect(corrected!.id).toBe(issued!.id);
+  expect(corrected!.total_minor).toBe(part);
+  expect(corrected!.total_minor).toBe(await ledgerNet(shop.merchant.id, city, period));
+  expect(corrected!.status).toBe('paid');
+  expect(corrected!.paid_minor).toBe(corrected!.total_minor);
+  expect(corrected!.paid_at).not.toBeNull();
+
+  const today = businessDate(new Date(), city);
+  await pool.query('UPDATE invoices SET due_on = $2 WHERE id = $1', [
+    corrected!.id,
+    shiftDay(today, -1),
+  ]);
+  const reminders = async () =>
+    (
+      await one<{ n: number }>(
+        pool,
+        `SELECT count(*)::int AS n FROM notifications
+          WHERE template = 'invoice_reminder' AND recipient = $1`,
+        [shop.merchant.contact_email],
+      )
+    )!.n;
+  const before = await reminders();
+  await chaseInvoices(pool, city, today);
+  expect(await reminders()).toBe(before);
+
+  const row = await one<{
+    status: string;
+    paid_minor: number;
+    total_minor: number;
+  }>(pool, 'SELECT status, paid_minor, total_minor FROM invoices WHERE id = $1', [
+    corrected!.id,
+  ]);
+  expect(row!.status).toBe('paid');
+  expect(row!.paid_minor).toBe(row!.total_minor);
 });
