@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { pool } from '../src/lib/db.js';
 import { cancelOrder } from '../src/modules/orders/cancel.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
+import { discountFor } from '../src/modules/promotions/service.js';
 import { request } from './helpers/app.js';
 import { anOrder, aRider, aShop, balance, bringTo, fund, placesIn, reload } from './helpers/fixtures.js';
 
@@ -184,6 +185,69 @@ describe('cancelling', () => {
       balance_minor: 5_000_000,
       held_minor: 0,
     });
+  });
+
+  it('releases a first-delivery promotion when the booking is cancelled', async () => {
+    const shop = await aShop();
+    const { dropoff } = placesIn('lagos');
+    const quote = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: { dropoff, service: 'standard', package_size: 'small' },
+    });
+    expect(quote.status).toBe(201);
+    const totalMinor = quote.body.data.total_minor;
+    const { rows } = await pool.query(`SELECT * FROM promotions WHERE code = 'WELCOME'`);
+    const discountMinor = discountFor(rows[0], totalMinor);
+    expect(discountMinor).toBeGreaterThan(0);
+
+    const booked = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), promotion_code: 'WELCOME' },
+    });
+    expect(booked.status).toBe(201);
+    const cancelledId = booked.body.data.id;
+    await cancelOrder(
+      cancelledId,
+      { type: 'merchant', id: null },
+      { reason: 'Wrong phone number' },
+    );
+    expect(await reload(cancelledId)).toMatchObject({
+      status: 'cancelled',
+      cancellation_reason: 'Wrong phone number',
+    });
+    const released = await pool.query(
+      'SELECT released_at FROM promotion_redemptions WHERE order_id = $1',
+      [cancelledId],
+    );
+    expect(released.rows).toHaveLength(1);
+    expect(released.rows[0].released_at).not.toBeNull();
+
+    const discountedQuote = await request('POST', '/v2/quotes', {
+      headers: shop.headers,
+      payload: {
+        dropoff,
+        service: 'standard',
+        package_size: 'small',
+        promotion_code: 'WELCOME',
+      },
+    });
+    expect(discountedQuote.status).toBe(201);
+    expect(discountedQuote.body.data.discount_minor).toBe(discountMinor);
+    expect(discountedQuote.body.data.total_minor).toBe(totalMinor - discountMinor);
+
+    const replacement = await request('POST', '/v2/orders', {
+      headers: shop.headers,
+      payload: { ...bookingBody(), promotion_code: 'WELCOME' },
+    });
+    expect(replacement.status).toBe(201);
+    expect(replacement.body.data.discount_minor).toBe(discountMinor);
+    expect(replacement.body.data.fee_minor).toBe(totalMinor - discountMinor);
+    const redemption = await pool.query(
+      'SELECT discount_minor, released_at FROM promotion_redemptions WHERE order_id = $1',
+      [replacement.body.data.id],
+    );
+    expect(redemption.rows).toEqual([{ discount_minor: discountMinor, released_at: null }]);
+    expect((await reload(cancelledId)).status).toBe('cancelled');
   });
 
   it('costs half once the rider has been riding for a while', async () => {
