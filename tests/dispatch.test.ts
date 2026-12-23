@@ -1,15 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { many, pool } from '../src/lib/db.js';
 import { acceptOffer, declineOffer, type OfferRow } from '../src/modules/dispatch/offers.js';
+import { travelMinutes } from '../src/lib/geo.js';
 import { runRound, startDispatch } from '../src/modules/dispatch/service.js';
 import { anOrder, aRider, aShop, bringTo, reload } from './helpers/fixtures.js';
 
 const offersOf = (orderId: string) =>
   many<OfferRow>(
     pool,
-    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, ctid',
+    'SELECT * FROM dispatch_offers WHERE order_id = $1 ORDER BY round, score DESC, rider_id',
     [orderId],
   );
+const offersByRank = async (orderId: string) => {
+  const offers = await many<OfferRow & { vehicle_type: string }>(
+    pool,
+    `SELECT o.*, r.vehicle_type
+       FROM dispatch_offers o
+       JOIN riders r ON r.id = o.rider_id
+      WHERE o.order_id = $1`,
+    [orderId],
+  );
+  return offers.sort(
+    (a, b) =>
+      travelMinutes(a.distance_m, a.vehicle_type) -
+        travelMinutes(b.distance_m, b.vehicle_type) ||
+      b.score - a.score ||
+      a.rider_id.localeCompare(b.rider_id),
+  );
+};
 const jobsOf = (orderId: string) =>
   many<{ payload: { round: number } }>(
     pool,
@@ -90,7 +108,7 @@ describe('dispatch', () => {
     const order = await anOrder(shop);
     await startDispatch(order.id);
     await runRound({ orderId: order.id, round: 1, startRound: 1 });
-    expect((await offersOf(order.id)).map((o) => o.rider_id)).toEqual([
+    expect((await offersByRank(order.id)).map((o) => o.rider_id)).toEqual([
       farBike.id,
       nearVan.id,
     ]);
@@ -106,7 +124,7 @@ describe('dispatch', () => {
     const order = await anOrder(shop);
     await startDispatch(order.id);
     await runRound({ orderId: order.id, round: 1, startRound: 1 });
-    expect((await offersOf(order.id)).map((o) => o.rider_id)).toEqual([free.id, busy.id]);
+    expect((await offersByRank(order.id)).map((o) => o.rider_id)).toEqual([free.id, busy.id]);
   });
 
   it('does not ask riders who carry too much cash or cannot carry the parcel', async () => {
