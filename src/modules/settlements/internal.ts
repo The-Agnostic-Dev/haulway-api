@@ -61,11 +61,12 @@ export async function claimLines(
   });
 }
 
-/** A payout that failed for good gives its lines back, to be picked up on the next working day. */
+/** A failed payout or a bank reversal after payment returns its lines to the next batch. */
 export async function reopenLines(db: Db, payoutId: string) {
   await db.query(
-    `UPDATE settlement_lines SET status = 'open', payout_id = NULL, claimed_at = NULL
-      WHERE payout_id = $1 AND status = 'claimed'`,
+    `UPDATE settlement_lines
+      SET status = 'open', payout_id = NULL, claimed_at = NULL, settled_at = NULL
+      WHERE payout_id = $1 AND status IN ('claimed', 'settled')`,
     [payoutId],
   );
 }
