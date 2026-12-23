@@ -4,13 +4,14 @@ import { signTimestamped } from '../src/lib/crypto.js';
 import { many, pool } from '../src/lib/db.js';
 import { newId } from '../src/lib/ids.js';
 import { checkLedger } from '../src/modules/ledger/check.js';
+import type { StaffRole } from '../src/http/actor.js';
 import { request } from './helpers/app.js';
-import { anOrder, aRider, aShop, balance, bringTo } from './helpers/fixtures.js';
+import { aStaff, anOrder, aRider, aShop, balance, bringTo } from './helpers/fixtures.js';
 
 const service = { 'x-service-token': config.SERVICE_TOKEN };
 const batchCsv = 'payout_id,payee,amount\r\npyt_1,Ada Obi,1500.00\r\n';
 
-function stubPayouts(batch: Record<string, string>) {
+function stubPayouts(batch: Record<string, string> | null) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: string | URL | Request) => {
@@ -18,7 +19,7 @@ function stubPayouts(batch: Record<string, string>) {
         typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
       );
       if (url.pathname === '/batches')
-        return new Response(JSON.stringify(batch), {
+        return new Response(JSON.stringify({ data: batch ? [batch] : [] }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         });
@@ -33,12 +34,9 @@ function stubPayouts(batch: Record<string, string>) {
 }
 
 async function staffHeaders(email: string) {
-  const response = await request('POST', '/v2/auth/sign-in', {
-    payload: { email, password: 'haulway-demo' },
-  });
-  expect(response.status).toBe(200);
-  const token = response.body.data?.token ?? response.body.token;
-  return { authorization: `Bearer ${token}` };
+  const role = email.split('@')[0] as StaffRole;
+  const staff = await aStaff(role);
+  return staff.headers;
 }
 
 async function earned() {
@@ -149,7 +147,7 @@ describe('payouts', () => {
     afterEach(() => vi.unstubAllGlobals());
 
     it('downloads the batch csv for finance and admin', async () => {
-      stubPayouts({ batch_id: 'bat_test' });
+      stubPayouts({ id: 'bat_test', business_date: '2026-03-02' });
       for (const email of ['finance@haulway.test', 'admin@haulway.test']) {
         const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
           headers: await staffHeaders(email),
@@ -164,7 +162,7 @@ describe('payouts', () => {
     });
 
     it('is not for ops', async () => {
-      stubPayouts({ batch_id: 'bat_test' });
+      stubPayouts({ id: 'bat_test', business_date: '2026-03-02' });
       const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
         headers: await staffHeaders('ops@haulway.test'),
       });
@@ -172,7 +170,7 @@ describe('payouts', () => {
     });
 
     it('404s when the batch is missing', async () => {
-      stubPayouts({});
+      stubPayouts(null);
       const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
         headers: await staffHeaders('finance@haulway.test'),
       });

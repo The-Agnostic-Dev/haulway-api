@@ -111,13 +111,13 @@ export async function payoutRoutes(app: FastifyInstance) {
       z.object({ currency: z.enum(CURRENCIES as ['NGN', 'GHS', 'KES']), day: dayString }),
       req.query,
     );
-    const batch = await callPayoutsGet<{ batch_id?: string; id?: string }>(
-      `/batches?currency=${encodeURIComponent(query.currency)}&day=${encodeURIComponent(query.day)}`,
+    const list = await callPayoutsGet<{ data?: { id?: string; business_date?: string }[] }>(
+      `/batches?currency=${encodeURIComponent(query.currency)}`,
     );
-    const batchId = batch.body?.batch_id ?? batch.body?.id;
-    if (!batchId) throw notFound('That batch');
+    const batch = list.body?.data?.find((row) => row.business_date === query.day);
+    if (!batch?.id) throw notFound('That batch');
     const file = await callPayoutsGet<unknown>(
-      `/batches/${encodeURIComponent(batchId)}/payouts.csv`,
+      `/batches/${encodeURIComponent(batch.id)}/payouts.csv`,
     );
     return csv(reply, `haulway-payouts-${query.currency}-${query.day}.csv`, file.text);
   });
