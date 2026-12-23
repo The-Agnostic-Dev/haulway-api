@@ -96,9 +96,10 @@ export const findByPhone = (db: Db, merchantId: string, phone: string) =>
 export async function listCustomers(
   db: Db,
   merchantId: string,
-  query: { q?: string; limit: number; cursor?: string },
+  query: { q?: string; blocked?: boolean; limit: number; cursor?: string },
 ) {
   const where = new Where().add('c.merchant_id = ?', merchantId);
+  if (query.blocked) where.add('c.blocked_at IS NOT NULL');
   if (query.q) {
     const digits = query.q.replace(/\D/g, '').replace(/^0/, '');
     if (digits.length >= 4)
