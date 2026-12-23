@@ -80,6 +80,8 @@ export async function settlementRoutes(app: FastifyInstance) {
       email: payee.email,
       city: payee.city,
       is_active: payee.status === 'active',
+      payout_schedule:
+        params.type === 'merchant' ? payee.settings?.payout_schedule ?? 'daily' : 'daily',
       bank_account: account && {
         bank_code: account.bank_code,
         bank_name: account.bank_name,

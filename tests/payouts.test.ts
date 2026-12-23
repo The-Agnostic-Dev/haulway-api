@@ -192,6 +192,51 @@ describe('payouts', () => {
     expect(await checkLedger(pool)).toEqual([]);
   });
 
+  describe('payee payout schedule', () => {
+    it('tells payouts a weekly shop is paid weekly', async () => {
+      const shop = await aShop();
+      await pool.query(
+        `UPDATE merchants
+            SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{payout_schedule}', '"weekly"')
+          WHERE id = $1`,
+        [shop.merchant.id],
+      );
+      const response = await request(
+        'GET',
+        `/internal/payees/merchant/${shop.merchant.id}?currency=NGN`,
+        { headers: service },
+      );
+      expect(response.status).toBe(200);
+      expect(response.body.data.payout_schedule).toBe('weekly');
+      expect(response.body.data.is_active).toBe(true);
+      expect(response.body.data).toHaveProperty('bank_account');
+    });
+
+    it('defaults a shop without a schedule to daily', async () => {
+      const shop = await aShop();
+      const response = await request(
+        'GET',
+        `/internal/payees/merchant/${shop.merchant.id}?currency=NGN`,
+        { headers: service },
+      );
+      expect(response.status).toBe(200);
+      expect(response.body.data.payout_schedule).toBe('daily');
+    });
+
+    it('keeps riders on daily payouts', async () => {
+      const rider = await aRider();
+      const response = await request(
+        'GET',
+        `/internal/payees/rider/${rider.id}?currency=NGN`,
+        { headers: service },
+      );
+      expect(response.status).toBe(200);
+      expect(response.body.data.payout_schedule).toBe('daily');
+      expect(response.body.data.is_active).toBe(true);
+      expect(response.body.data).toHaveProperty('bank_account');
+    });
+  });
+
   describe('payout batch csv', () => {
     afterEach(() => vi.unstubAllGlobals());
 
