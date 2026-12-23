@@ -96,8 +96,7 @@ export async function issueInvoice(
       [merchantId, period.start, period.end],
     );
     if (existing) {
-      if (existing.paid_minor > 0 || !['issued', 'overdue'].includes(existing.status))
-        return existing;
+      if (existing.status === 'draft' || existing.status === 'void') return existing;
       const { netMinor, vatMinor } = splitVat(total, merchant.city);
       const invoice = (await one<InvoiceRow>(
         db,
@@ -121,7 +120,7 @@ export async function issueInvoice(
       );
       return invoice;
     }
-    if (total <= 0) return null;
+    if (charges.length === 0) return null;
     const { netMinor, vatMinor } = splitVat(total, merchant.city);
     const today = businessDate(new Date(), merchant.city);
     const dueOn = await addWorkingDays(
