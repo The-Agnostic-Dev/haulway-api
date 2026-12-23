@@ -157,6 +157,41 @@ describe('payouts', () => {
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
   });
 
+  it('put lines from a reversed paid payout back into the next batch', async () => {
+    const { rider, lines, total } = await earned();
+    const ids = lines.map((l) => l.id);
+    const payoutId = newId('pyt');
+    await claim(payoutId, ids);
+    await sendEvent(payoutId, 1, rider.id, total, 'paid');
+    await sendEvent(payoutId, 2, rider.id, total, 'reversed');
+
+    const reopened = await many<{ status: string; payout_id: string | null }>(
+      pool,
+      'SELECT status, payout_id FROM settlement_lines WHERE id = ANY($1)',
+      [ids],
+    );
+    expect(reopened.every((l) => l.status === 'open' && l.payout_id === null)).toBe(true);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+
+    const replacementId = newId('pyt');
+    expect((await claim(replacementId, ids)).status).toBe(200);
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+    await sendEvent(replacementId, 1, rider.id, total, 'sent');
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+
+    await sendEvent(replacementId, 2, rider.id, total, 'paid');
+    const settled = await many<{ status: string; payout_id: string | null }>(
+      pool,
+      'SELECT status, payout_id FROM settlement_lines WHERE id = ANY($1)',
+      [ids],
+    );
+    expect(settled.every((l) => l.status === 'settled' && l.payout_id === replacementId)).toBe(
+      true,
+    );
+    expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(0);
+    expect(await checkLedger(pool)).toEqual([]);
+  });
+
   describe('payout batch csv', () => {
     afterEach(() => vi.unstubAllGlobals());
 
