@@ -115,6 +115,78 @@ describe('payouts', () => {
     expect([401, 403]).toContain(response.status);
   });
 
+  it('pays a weekly shop only in the Friday batch', async () => {
+    const weekly = await aShop();
+    const daily = await aShop();
+    const rider = await aRider();
+    await pool.query(
+      `UPDATE merchants SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{payout_schedule}', '"weekly"') WHERE id = $1`,
+      [weekly.merchant.id],
+    );
+    await pool.query(
+      `UPDATE merchants SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{payout_schedule}', '"daily"') WHERE id = $1`,
+      [daily.merchant.id],
+    );
+
+    const addLine = async (
+      payeeType: 'merchant' | 'rider',
+      payeeId: string,
+      businessDate: string,
+      kind: string,
+    ) => {
+      const id = newId('stl');
+      await pool.query(
+        `INSERT INTO settlement_lines
+           (id, payee_type, payee_id, order_id, kind, currency, amount_minor, business_date, status)
+         VALUES ($1, $2, $3, NULL, $4, 'NGN', 1000, $5, 'open')`,
+        [id, payeeType, payeeId, kind, businessDate],
+      );
+      return id;
+    };
+
+    const weeklyTuesday = await addLine('merchant', weekly.merchant.id, '2026-03-03', 'weekly_tue');
+    const weeklyWednesday = await addLine('merchant', weekly.merchant.id, '2026-03-04', 'weekly_wed');
+    const dailyTuesday = await addLine('merchant', daily.merchant.id, '2026-03-03', 'daily_tue');
+    const dailyWednesday = await addLine('merchant', daily.merchant.id, '2026-03-04', 'daily_wed');
+    const riderTuesday = await addLine('rider', rider.id, '2026-03-03', 'rider_tue');
+    const riderWednesday = await addLine('rider', rider.id, '2026-03-04', 'rider_wed');
+
+    const linesOn = async (day: string) => {
+      const response = await request(
+        'GET',
+        `/internal/settlements/lines?business_date=${day}&currency=NGN&limit=1000`,
+        { headers: service },
+      );
+      expect(response.status).toBe(200);
+      return response.body.data.map((line: { id: string }) => line.id);
+    };
+
+    const tuesday = await linesOn('2026-03-03');
+    expect(tuesday).toContain(dailyTuesday);
+    expect(tuesday).toContain(riderTuesday);
+    expect(tuesday).not.toContain(weeklyTuesday);
+
+    const wednesday = await linesOn('2026-03-04');
+    expect(wednesday).toContain(dailyTuesday);
+    expect(wednesday).toContain(dailyWednesday);
+    expect(wednesday).toContain(riderTuesday);
+    expect(wednesday).toContain(riderWednesday);
+    expect(wednesday).not.toContain(weeklyTuesday);
+    expect(wednesday).not.toContain(weeklyWednesday);
+
+    const friday = await linesOn('2026-03-06');
+    expect(friday).toEqual(
+      expect.arrayContaining([
+        weeklyTuesday,
+        weeklyWednesday,
+        dailyTuesday,
+        dailyWednesday,
+        riderTuesday,
+        riderWednesday,
+      ]),
+    );
+  });
+
   it('claim lines for one payout only', async () => {
     const { lines } = await earned();
     const ids = lines.map((l) => l.id);

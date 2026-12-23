@@ -14,9 +14,27 @@ export async function openLines(
 ): Promise<LinePage> {
   const rows = await many<SettlementLine>(
     db,
-    `SELECT * FROM settlement_lines
-      WHERE status = 'open' AND business_date <= $1 AND currency = $2 AND ($3::text IS NULL OR id > $3)
-      ORDER BY id LIMIT $4`,
+    `SELECT sl.* FROM settlement_lines sl
+      LEFT JOIN merchants m ON sl.payee_type = 'merchant' AND m.id = sl.payee_id
+      WHERE sl.status = 'open' AND sl.business_date <= $1 AND sl.currency = $2
+        AND ($3::text IS NULL OR sl.id > $3)
+        AND (
+          sl.payee_type <> 'merchant'
+          OR COALESCE(m.settings->>'payout_schedule', 'daily') <> 'weekly'
+          OR $1::date = (
+            SELECT max(d)::date
+            FROM generate_series(
+              date_trunc('week', $1::date),
+              date_trunc('week', $1::date) + interval '4 days',
+              interval '1 day'
+            ) AS d
+            WHERE extract(isodow FROM d) BETWEEN 1 AND 5
+              AND NOT EXISTS (
+                SELECT 1 FROM holidays h WHERE h.city = m.city AND h.day = d::date
+              )
+          )
+        )
+      ORDER BY sl.id LIMIT $4`,
     [query.businessDate, query.currency, query.cursor ?? null, query.limit + 1],
   );
   const lines = rows.slice(0, query.limit);
