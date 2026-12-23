@@ -1,6 +1,5 @@
 import { expect, it } from 'vitest';
 import { many, pool, tx } from '../src/lib/db.js';
-import { businessDate } from '../src/lib/time.js';
 import { issueInvoice } from '../src/modules/invoices/service.js';
 import { postJournal } from '../src/modules/ledger/journal.js';
 import { merchantMain, platform } from '../src/modules/ledger/wallets.js';
