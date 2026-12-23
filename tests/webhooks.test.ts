@@ -132,4 +132,61 @@ describe('merchant webhooks', () => {
     expect(body.data).toMatchObject({ is_active: true, failure_count: 0 });
     expect(await current()).toMatchObject({ is_active: true, failure_count: 0 });
   });
+
+  it('re-enables an address after a successful manual redelivery', async () => {
+    const shop = await aShop();
+    const endpoint = await createEndpoint(pool, shop.merchant.id, {
+      url,
+      events: ['order.cancelled'],
+    });
+    let deliveryId = '';
+    answer = 500;
+    for (let i = 0; i < config.WEBHOOK_DISABLE_AFTER; i++) {
+      const delivery = await one<{ id: string }>(
+        pool,
+        `INSERT INTO webhook_deliveries (id, endpoint_id, event_id, event_type, payload)
+         VALUES ($1, $2, $3, 'order.cancelled', '{}'::jsonb) RETURNING id`,
+        [newId('whd'), endpoint.id, newId('evt')],
+      );
+      deliveryId = delivery!.id;
+      await deliver(deliveryId, { manual: true });
+    }
+    expect(await getEndpoint(pool, shop.merchant.id, endpoint.id)).toMatchObject({
+      is_active: false,
+      failure_count: config.WEBHOOK_DISABLE_AFTER,
+    });
+
+    answer = 200;
+    const response = await request(
+      'POST',
+      `/v2/webhooks/${endpoint.id}/deliveries/${deliveryId}/redeliver`,
+      { headers: shop.headers },
+    );
+    expect(response.status).toBe(200);
+    expect(
+      await one<DeliveryRow>(pool, 'SELECT * FROM webhook_deliveries WHERE id = $1', [deliveryId]),
+    ).toMatchObject({ status: 'delivered', response_code: 200 });
+    expect(await getEndpoint(pool, shop.merchant.id, endpoint.id)).toMatchObject({
+      is_active: true,
+      failure_count: 0,
+      disabled_at: null,
+    });
+
+    const order = await anOrder(shop);
+    await cancelOrder(order.id, { type: 'merchant', id: null }, { reason: 'Test' });
+    received.length = 0;
+    await drainJobs();
+    expect(received).toHaveLength(1);
+    expect(JSON.parse(received[0]!.body)).toMatchObject({
+      type: 'order.cancelled',
+      data: { order: { id: order.id, status: 'cancelled' } },
+    });
+    expect(
+      await one<DeliveryRow>(
+        pool,
+        'SELECT * FROM webhook_deliveries WHERE endpoint_id = $1 AND id <> $2',
+        [endpoint.id, deliveryId],
+      ),
+    ).toMatchObject({ status: 'delivered', response_code: 200 });
+  });
 });

@@ -192,9 +192,10 @@ export async function deliver(deliveryId: string, options: { manual?: boolean } 
     ],
   );
   if (ok) {
-    await pool.query('UPDATE webhook_endpoints SET failure_count = 0 WHERE id = $1', [
-      row.endpoint_id,
-    ]);
+    await pool.query(
+      'UPDATE webhook_endpoints SET failure_count = 0, is_active = true, disabled_at = NULL WHERE id = $1',
+      [row.endpoint_id],
+    );
     return;
   }
   await pool.query(
