@@ -174,6 +174,9 @@ describe('booking', () => {
 describe('rescheduling', () => {
   it('moves a scheduled pickup without changing its price, quote or tracking code', async () => {
     const shop = await aShop();
+    await pool.query(
+      'DELETE FROM holidays WHERE day BETWEEN current_date AND current_date + 7',
+    );
     const firstSlot = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000);
     firstSlot.setUTCHours(10, 0, 0, 0);
     const booked = await request('POST', '/v2/orders', {
