@@ -225,7 +225,7 @@ describe('cancelling', () => {
   it('releases a first-delivery code for the corrected rebooking', async () => {
     const shop = await aShop();
     const promotion = await createPromotion(pool, {
-      code: `FIRST-CANCEL-${shop.merchant.id}`,
+      code: `FC-${shop.merchant.id.slice(-10)}`,
       description: 'First delivery discount',
       city: 'lagos',
       percent_bps: 0,
@@ -290,7 +290,7 @@ describe('cancelling', () => {
 
     const another = await createPromotion(pool, {
       ...promotion,
-      code: `FIRST-USED-${shop.merchant.id}`,
+      code: `FU-${shop.merchant.id.slice(-10)}`,
     });
     const refused = await request('POST', '/v2/orders', {
       headers: shop.headers,

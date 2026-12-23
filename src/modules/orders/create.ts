@@ -58,6 +58,7 @@ export interface CreateOrderInput {
 export interface CreatedOrder {
   order: OrderRow;
   checkoutUrl: string | null;
+  discountMinor: number;
 }
 
 export async function createOrder(
@@ -144,7 +145,11 @@ export async function createOrderIn(
       currency: order.currency,
       defer: input.deferCheckout,
     });
-    return { order: waiting, checkoutUrl: payment.checkout_url };
+    return {
+      order: waiting,
+      checkoutUrl: payment.checkout_url,
+      discountMinor: promoDiscount(quote),
+    };
   }
 
   await placeHold(db, merchantMain(merchant.id, order.currency), {
@@ -155,6 +160,7 @@ export async function createOrderIn(
   return {
     order: await confirmOrder(db, order, actor, settingsOf(merchant).auto_dispatch),
     checkoutUrl: null,
+    discountMinor: promoDiscount(quote),
   };
 }
 
