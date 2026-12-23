@@ -96,13 +96,25 @@ export async function issueInvoice(
       [merchantId, period.start, period.end],
     );
     if (existing) {
-      if (existing.paid_minor > 0 || !['issued', 'overdue'].includes(existing.status))
-        return existing;
+      if (!['issued', 'overdue', 'part_paid', 'paid'].includes(existing.status)) return existing;
       const { netMinor, vatMinor } = splitVat(total, merchant.city);
+      const settled = existing.paid_minor > 0 && existing.paid_minor >= total;
+      const status: InvoiceStatus = settled
+        ? 'paid'
+        : existing.paid_minor > 0
+          ? existing.status === 'overdue'
+            ? 'overdue'
+            : 'part_paid'
+          : existing.status === 'overdue'
+            ? 'overdue'
+            : 'issued';
       const invoice = (await one<InvoiceRow>(
         db,
-        `UPDATE invoices SET subtotal_minor = $2, vat_minor = $3, total_minor = $4 WHERE id = $1 RETURNING *`,
-        [existing.id, netMinor, vatMinor, total],
+        `UPDATE invoices
+            SET subtotal_minor = $2, vat_minor = $3, total_minor = $4, status = $5,
+                paid_at = CASE WHEN $6 THEN COALESCE(paid_at, now()) ELSE NULL END
+          WHERE id = $1 RETURNING *`,
+        [existing.id, netMinor, vatMinor, total, status, status === 'paid'],
       ))!;
       await db.query('DELETE FROM invoice_lines WHERE invoice_id = $1', [invoice.id]);
       for (const charge of charges) {
