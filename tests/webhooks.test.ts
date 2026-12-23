@@ -134,7 +134,8 @@ describe('merchant webhooks', () => {
     await drainJobs();
     const automatic = await one<DeliveryRow>(
       pool,
-      'SELECT * FROM webhook_deliveries WHERE endpoint_id = $1 AND id <> $2',
+      `SELECT * FROM webhook_deliveries WHERE endpoint_id = $1 AND id <> $2
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
       [endpoint.id, delivery.id],
     );
     expect(automatic).toMatchObject({ status: 'delivered', attempts: 1 });
