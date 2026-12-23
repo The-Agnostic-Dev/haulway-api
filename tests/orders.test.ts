@@ -241,7 +241,7 @@ describe('cancelling', () => {
 
     const first = await request('POST', '/v2/orders', {
       headers: shop.headers,
-      payload: { ...bookingBody(), promotion_code: promotion.code },
+      payload: { ...bookingBody(), promo_code: promotion.code },
     });
     expect(first.status).toBe(201);
     expect(first.body.data.discount_minor).toBe(1_000);
@@ -268,6 +268,7 @@ describe('cancelling', () => {
         dropoff: placesIn('lagos').dropoff,
         service: 'standard',
         package_size: 'small',
+        promo_code: promotion.code,
       },
     });
     expect(quote.status).toBe(201);
@@ -277,7 +278,7 @@ describe('cancelling', () => {
         ...bookingBody(),
         recipient: { name: 'Ada Obi', phone: '0803 765 4321' },
         quote_id: quote.body.data.id,
-        promotion_code: promotion.code,
+        promo_code: promotion.code,
       },
     });
     expect(replacement.status).toBe(201);
@@ -293,7 +294,7 @@ describe('cancelling', () => {
     });
     const refused = await request('POST', '/v2/orders', {
       headers: shop.headers,
-      payload: { ...bookingBody(), promotion_code: another.code },
+      payload: { ...bookingBody(), promo_code: another.code },
     });
     expect(refused.status).toBe(422);
     expect(refused.body.error.code).toBe('promo_first_order_only');

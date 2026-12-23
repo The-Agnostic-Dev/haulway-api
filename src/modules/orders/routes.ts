@@ -75,7 +75,7 @@ export async function orderRoutes(app: FastifyInstance) {
     const actor = requireMerchant(req, { scope: 'orders:write' });
     const body = parse(createBody, req.body);
     return withIdempotency(req, reply, actor.merchantId, async () => {
-      const { order, checkoutUrl } = await createOrder(
+      const { order, checkoutUrl, discountMinor } = await createOrder(
         {
           merchantId: actor.merchantId,
           quoteId: body.quote_id,
@@ -104,6 +104,7 @@ export async function orderRoutes(app: FastifyInstance) {
           ...presentOrder(order),
           delivery_code: order.delivery_code,
           checkout_url: checkoutUrl,
+          discount_minor: discountMinor,
         }),
       };
     });
