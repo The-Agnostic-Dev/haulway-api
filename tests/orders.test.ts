@@ -253,7 +253,7 @@ describe('cancelling', () => {
     );
     const cancelled = await reload(first.body.data.id);
     expect(cancelled.status).toBe('cancelled');
-    expect(cancelled.cancellation_reason).toBe('Wrong phone number');
+    expect(cancelled.cancel_reason).toBe('Wrong phone number');
     expect(cancelled.cancelled_at).toBeInstanceOf(Date);
     const released = await pool.query(
       'SELECT released_at FROM promotion_redemptions WHERE order_id = $1',
