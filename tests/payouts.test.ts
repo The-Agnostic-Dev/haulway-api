@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config } from '../src/lib/config.js';
 import { signTimestamped } from '../src/lib/crypto.js';
 import { many, pool } from '../src/lib/db.js';
@@ -8,6 +8,38 @@ import { request } from './helpers/app.js';
 import { anOrder, aRider, aShop, balance, bringTo } from './helpers/fixtures.js';
 
 const service = { 'x-service-token': config.SERVICE_TOKEN };
+const batchCsv = 'payout_id,payee,amount\r\npyt_1,Ada Obi,1500.00\r\n';
+
+function stubPayouts(batch: Record<string, string>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      if (url.pathname === '/batches')
+        return new Response(JSON.stringify(batch), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      if (url.pathname === '/batches/bat_test/payouts.csv')
+        return new Response(batchCsv, {
+          status: 200,
+          headers: { 'content-type': 'text/csv' },
+        });
+      return new Response('not found', { status: 404 });
+    }),
+  );
+}
+
+async function staffHeaders(email: string) {
+  const response = await request('POST', '/v2/auth/sign-in', {
+    payload: { email, password: 'haulway-demo' },
+  });
+  expect(response.status).toBe(200);
+  const token = response.body.data?.token ?? response.body.token;
+  return { authorization: `Bearer ${token}` };
+}
 
 async function earned() {
   const rider = await aRider();
@@ -111,5 +143,40 @@ describe('payouts', () => {
     );
     expect(after.every((l) => l.status === 'open')).toBe(true);
     expect((await balance('rider', rider.id, 'payable')).balance_minor).toBe(total);
+  });
+
+  describe('payout batch csv', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('downloads the batch csv for finance and admin', async () => {
+      stubPayouts({ batch_id: 'bat_test' });
+      for (const email of ['finance@haulway.test', 'admin@haulway.test']) {
+        const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+          headers: await staffHeaders(email),
+        });
+        expect([email, response.status]).toEqual([email, 200]);
+        expect(response.headers['content-type']).toMatch(/^text\/csv/);
+        expect(response.headers['content-disposition']).toBe(
+          'attachment; filename="haulway-payouts-NGN-2026-03-02.csv"',
+        );
+        expect(response.body).toBe(batchCsv);
+      }
+    });
+
+    it('is not for ops', async () => {
+      stubPayouts({ batch_id: 'bat_test' });
+      const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+        headers: await staffHeaders('ops@haulway.test'),
+      });
+      expect(response.status).toBe(403);
+    });
+
+    it('404s when the batch is missing', async () => {
+      stubPayouts({});
+      const response = await request('GET', '/v2/ops/payouts/batch?currency=NGN&day=2026-03-02', {
+        headers: await staffHeaders('finance@haulway.test'),
+      });
+      expect(response.status).toBe(404);
+    });
   });
 });

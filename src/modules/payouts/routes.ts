@@ -5,11 +5,11 @@ import { csv, data, paged } from '../../http/reply.js';
 import { config } from '../../lib/config.js';
 import { toCsv } from '../../lib/csv.js';
 import { pool } from '../../lib/db.js';
-import { conflict, upstream } from '../../lib/errors.js';
+import { conflict, notFound, upstream } from '../../lib/errors.js';
 import { fetchJson } from '../../lib/fetch-json.js';
-import { toMajorString } from '../../lib/money.js';
+import { CURRENCIES, toMajorString } from '../../lib/money.js';
 import { pageQuery } from '../../lib/pagination.js';
-import { idParam, parse, trimmed } from '../../lib/validate.js';
+import { dayString, idParam, parse, trimmed } from '../../lib/validate.js';
 import { audit } from '../audit/index.js';
 import { getPayout, listPayouts, payoutLines, presentPayout } from './service.js';
 
@@ -27,6 +27,17 @@ async function callPayouts(path: string, body: unknown) {
   if (!response.ok)
     throw upstream('payouts', response.body?.detail ?? `answered ${response.status}`);
   return response.body;
+}
+
+async function callPayoutsGet<T>(path: string) {
+  const response = await fetchJson<T>('payouts', `${config.PAYOUTS_URL}${path}`, {
+    method: 'GET',
+    timeoutMs: 10_000,
+    headers: { 'x-service-token': config.SERVICE_TOKEN },
+  });
+  if (!response.ok)
+    throw upstream('payouts', `answered ${response.status}`);
+  return response;
 }
 
 export async function payoutRoutes(app: FastifyInstance) {
@@ -92,6 +103,23 @@ export async function payoutRoutes(app: FastifyInstance) {
       await listPayouts(pool, { ...rest, payeeType: payee_type, payeeId: payee_id }),
       presentPayout,
     );
+  });
+
+  app.get('/v2/ops/payouts/batch', async (req, reply) => {
+    requireStaff(req, 'finance', 'admin');
+    const query = parse(
+      z.object({ currency: z.enum(CURRENCIES as ['NGN', 'GHS', 'KES']), day: dayString }),
+      req.query,
+    );
+    const batch = await callPayoutsGet<{ batch_id?: string; id?: string }>(
+      `/batches?currency=${encodeURIComponent(query.currency)}&day=${encodeURIComponent(query.day)}`,
+    );
+    const batchId = batch.body?.batch_id ?? batch.body?.id;
+    if (!batchId) throw notFound('That batch');
+    const file = await callPayoutsGet<unknown>(
+      `/batches/${encodeURIComponent(batchId)}/payouts.csv`,
+    );
+    return csv(reply, `haulway-payouts-${query.currency}-${query.day}.csv`, file.text);
   });
 
   app.get('/v2/ops/payouts/:id', async (req) => {
