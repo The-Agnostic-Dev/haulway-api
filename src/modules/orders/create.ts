@@ -109,6 +109,7 @@ export async function createOrderIn(
         lock: true,
       })
     : null;
+  const discountMinor = promo ? promoDiscount(quote) : 0;
   const order = await insertOrder(db, {
     input,
     quote,
@@ -124,7 +125,7 @@ export async function createOrderIn(
       promotionId: promo.id,
       merchantId: merchant.id,
       orderId: order.id,
-      discountMinor: promoDiscount(quote),
+      discountMinor,
     });
   }
 
@@ -145,11 +146,7 @@ export async function createOrderIn(
       currency: order.currency,
       defer: input.deferCheckout,
     });
-    return {
-      order: waiting,
-      checkoutUrl: payment.checkout_url,
-      discountMinor: promoDiscount(quote),
-    };
+    return { order: waiting, checkoutUrl: payment.checkout_url, discountMinor };
   }
 
   await placeHold(db, merchantMain(merchant.id, order.currency), {
@@ -160,7 +157,7 @@ export async function createOrderIn(
   return {
     order: await confirmOrder(db, order, actor, settingsOf(merchant).auto_dispatch),
     checkoutUrl: null,
-    discountMinor: promoDiscount(quote),
+    discountMinor,
   };
 }
 
