@@ -78,11 +78,19 @@ export async function settleLines(db: Db, payoutId: string) {
   );
 }
 
+export interface PayeeDetails {
+  name: string;
+  email: string;
+  city: string;
+  status: string;
+  settings?: { payout_schedule?: string } | null;
+}
+
 export const payeeDetails = (db: Db, payeeType: 'merchant' | 'rider', payeeId: string) =>
-  one<{ name: string; email: string; city: string; status: string }>(
+  one<PayeeDetails>(
     db,
     payeeType === 'merchant'
-      ? 'SELECT name, contact_email AS email, city, status FROM merchants WHERE id = $1'
+      ? 'SELECT name, contact_email AS email, city, status, settings FROM merchants WHERE id = $1'
       : `SELECT u.full_name AS name, u.email, r.city, r.status FROM riders r JOIN users u ON u.id = r.user_id WHERE r.id = $1`,
     [payeeId],
   );
