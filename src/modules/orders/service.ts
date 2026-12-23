@@ -102,7 +102,7 @@ export async function reschedulePickup(
       throw badRequest('invalid_slot', 'The pickup slot must end after it starts');
     }
     const start = atLocalTime(slot.date, slot.startTime, order.city);
-    const availability = await checkAvailability(db, order.city, order.service, start);
+    const availability = await checkAvailability(db, order.city, 'scheduled', start);
     if (!availability.available) {
       const code =
         availability.reason === 'closed'
