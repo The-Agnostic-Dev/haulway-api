@@ -186,7 +186,7 @@ describe('booking', () => {
     expect(stored.quote_id).toBe(order.quote_id);
 
     const { rows } = await pool.query(
-      `SELECT run_at FROM jobs WHERE order_id = $1 AND kind = 'dispatch.start' AND status = 'ready'`,
+      `SELECT run_at FROM jobs WHERE payload->>'orderId' = $1 AND kind = 'dispatch.start' AND status = 'ready'`,
       [order.id],
     );
     expect(rows).toHaveLength(1);

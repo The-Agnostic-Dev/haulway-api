@@ -4,6 +4,7 @@ import { badRequest, conflict } from '../../lib/errors.js';
 import { normalisePhone } from '../../lib/phone.js';
 import { checkAvailability } from '../calendar/service.js';
 import { scheduleDispatch } from '../dispatch/schedule.js';
+import { cancelJobs } from '../jobs/queue.js';
 import { recordEvent, transition } from './machine.js';
 import { lockOrder } from './repository.js';
 import type { OrderRow } from './types.js';
@@ -83,7 +84,10 @@ export async function updateOrder(
     );
     if (changed.length)
       await recordEvent(db, id, { type: 'details_changed', actor, data: { changed } });
-    if (reschedule) await scheduleDispatch(db, updated!);
+    if (reschedule) {
+      await cancelJobs(db, 'dispatch.start', order.id);
+      await scheduleDispatch(db, updated!);
+    }
     return updated!;
   });
 }
